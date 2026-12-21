@@ -1,0 +1,78 @@
+## Option names follow CONVENTIONS.md at the repository root.
+
+global:
+  imageRegistry: ""
+  imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+commonLabels: {}
+
+image:
+  registry: quay.io
+  repository: hygorhernane/APP_NAME
+  tag: ""          # defaults to appVersion
+  digest: ""       # pin in production; wins over tag
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+## small | medium | large presets; explicit resources win.
+size: small
+resources: {}
+
+replicaCount: 1
+ha:
+  enabled: false   # 2+ replicas, PodDisruptionBudget, topology spread
+
+containerPort: 8080
+
+## restricted-v2 compatible; leave UIDs empty on OpenShift.
+podSecurityContext: {}
+containerSecurityContext:
+  readOnlyRootFilesystem: true
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+service:
+  type: ClusterIP
+  port: 8080
+
+## auto = Route on OpenShift, Ingress elsewhere. Also: route, ingress, none.
+exposure:
+  type: auto
+  host: ""
+  tls:
+    enabled: true
+    termination: edge
+  ingress:
+    className: ""
+    annotations: {}
+    tlsSecretName: ""
+
+probes:
+  path: /
+  liveness:
+    initialDelaySeconds: 10
+    periodSeconds: 10
+  readiness:
+    initialDelaySeconds: 5
+    periodSeconds: 5
+
+monitoring:
+  serviceMonitor:
+    enabled: false
+    path: /metrics
+    interval: 30s
+  rules:
+    enabled: false
+
+networkPolicy:
+  enabled: true
+
+extraEnv: []
+nodeSelector: {}
+tolerations: []
+affinity: {}

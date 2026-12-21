@@ -1,0 +1,7 @@
+# Tested profile: production with high availability.
+size: medium
+ha:
+  enabled: true
+monitoring:
+  serviceMonitor:
+    enabled: false   # true on clusters with the Prometheus Operator

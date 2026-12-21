@@ -1,0 +1,10 @@
+# chart-testing config
+target-branch: main
+chart-dirs:
+  - charts
+excluded-charts:
+  - common
+chart-repos: []
+helm-extra-args: --timeout 600s
+validate-maintainers: false
+check-version-increment: true

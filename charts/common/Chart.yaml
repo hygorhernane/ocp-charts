@@ -1,0 +1,14 @@
+apiVersion: v2
+name: common
+description: Library chart with the shared helpers of this catalog (names, labels, images, OpenShift-ready security, exposure, monitoring, secrets).
+type: library
+version: 0.1.0
+home: https://github.com/hygorhernane/ocp-charts
+sources:
+  - https://github.com/hygorhernane/ocp-charts/tree/main/charts/common
+maintainers:
+  - name: Hygor Hernane
+    url: https://github.com/hygorhernane
+keywords: [common, library, openshift]
+annotations:
+  charts.openshift.io/name: Common library

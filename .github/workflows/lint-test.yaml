@@ -1,0 +1,42 @@
+name: Lint and test charts
+
+on:
+  pull_request:
+    paths: ["charts/**", "ct.yaml", ".github/workflows/lint-test.yaml"]
+
+permissions:
+  contents: read
+
+jobs:
+  lint-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: azure/setup-helm@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+      - uses: helm/chart-testing-action@v2
+      - name: List changed charts
+        id: list
+        run: |
+          changed=$(ct list-changed --config ct.yaml)
+          echo "changed<<EOF" >> "$GITHUB_OUTPUT"; echo "$changed" >> "$GITHUB_OUTPUT"; echo "EOF" >> "$GITHUB_OUTPUT"
+          [ -n "$changed" ] && echo "any=true" >> "$GITHUB_OUTPUT" || true
+      - name: Lint
+        if: steps.list.outputs.any == 'true'
+        run: ct lint --config ct.yaml
+      - name: Strict lint of every CI profile
+        if: steps.list.outputs.any == 'true'
+        run: |
+          for c in ${{ steps.list.outputs.changed }}; do
+            helm dependency update "$c"
+            for f in "$c"/ci/*-values.yaml; do helm lint --strict -f "$f" "$c"; done
+          done
+      - uses: helm/kind-action@v1
+        if: steps.list.outputs.any == 'true'
+      - name: Install on kind (Kubernetes restricted Pod Security)
+        if: steps.list.outputs.any == 'true'
+        run: ct install --config ct.yaml --namespace ct-test --helm-extra-set-args "--set=exposure.type=none"

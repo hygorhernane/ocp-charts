@@ -1,0 +1,47 @@
+name: Release charts
+
+on:
+  push:
+    branches: [main]
+    paths: ["charts/**"]
+
+permissions:
+  contents: write
+  packages: write
+  id-token: write   # cosign keyless signing
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      QUAY_USERNAME: ${{ secrets.QUAY_USERNAME }}
+      QUAY_PASSWORD: ${{ secrets.QUAY_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Git identity
+        run: |
+          git config user.name "$GITHUB_ACTOR"
+          git config user.email "$GITHUB_ACTOR@users.noreply.github.com"
+      - uses: azure/setup-helm@v4
+      - name: Add dependency repos
+        run: for c in charts/*/; do helm dependency update "$c"; done
+      - name: Publish to GitHub Releases and the gh-pages Helm index
+        uses: helm/chart-releaser-action@v1
+        env:
+          CR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CR_SKIP_EXISTING: "true"
+      - uses: sigstore/cosign-installer@v3
+      - name: Push to Quay as OCI and sign
+        if: ${{ env.QUAY_USERNAME != '' }}
+        run: |
+          echo "$QUAY_PASSWORD" | helm registry login quay.io -u "$QUAY_USERNAME" --password-stdin
+          echo "$QUAY_PASSWORD" | cosign login quay.io -u "$QUAY_USERNAME" --password-stdin
+          shopt -s nullglob
+          for t in .cr-release-packages/*.tgz; do
+            out=$(helm push "$t" oci://quay.io/hygorhernane/charts 2>&1); echo "$out"
+            digest=$(echo "$out" | awk '/Digest:/{print $2}')
+            name=$(basename "$t" .tgz); chart=${name%-*}
+            [ -n "$digest" ] && cosign sign --yes "quay.io/hygorhernane/charts/${chart}@${digest}"
+          done

@@ -1,0 +1,5 @@
+# Artifact Hub repository metadata. Fill repositoryID after registering the repo on artifacthub.io.
+# repositoryID: <uuid>
+owners:
+  - name: Hygor Hernane
+    email: ""

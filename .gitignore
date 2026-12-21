@@ -1,0 +1,9 @@
+charts/*/charts/
+charts/*/Chart.lock
+*.tgz
+.cr-release-packages/
+.cr-index/
+.idea/
+.vscode/
+*.swp
+.DS_Store

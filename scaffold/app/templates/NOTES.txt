@@ -1,0 +1,5 @@
+{{ include "common.names.fullname" . }} is installed in namespace {{ .Release.Namespace }}.
+Exposure: {{ include "common.exposure.type" . }}
+{{- if eq (include "common.exposure.type" .) "route" }}
+URL: oc get route {{ include "common.names.fullname" . }} -n {{ .Release.Namespace }} -o jsonpath='{.spec.host}'
+{{- end }}

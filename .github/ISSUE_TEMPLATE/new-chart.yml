@@ -1,0 +1,11 @@
+name: New chart request
+description: Ask for an application to be added to the catalog
+labels: [new-chart]
+body:
+  - type: input
+    id: app
+    attributes: {label: Application and upstream URL}
+    validations: {required: true}
+  - type: textarea
+    id: why
+    attributes: {label: Why it should be in the catalog (use case, users)}
