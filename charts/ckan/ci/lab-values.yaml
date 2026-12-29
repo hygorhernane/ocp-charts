@@ -1,0 +1,7 @@
+# Tested profile: lab (one replica, database and cache included).
+size: small
+exposure:
+  host: ckan.example.com
+ckan:
+  admin:
+    email: admin@example.com

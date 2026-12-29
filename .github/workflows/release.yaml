@@ -1,9 +1,8 @@
 name: Release charts
 
+# Manual for now: a release on every push is turned on once the images are on Quay and the gh-pages branch exists.
 on:
-  push:
-    branches: [main]
-    paths: ["charts/**"]
+  workflow_dispatch:
 
 permissions:
   contents: write

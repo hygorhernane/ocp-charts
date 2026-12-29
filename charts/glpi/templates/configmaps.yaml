@@ -1,0 +1,53 @@
+{{- $full := include "common.names.fullname" . -}}
+{{- $l := include "common.labels.selector" (dict "context" $) -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-env
+  labels: {{- $l | nindent 4 }}
+data:
+  CHART_URL: {{ include "glpi.url" . | quote }}
+  CHART_DB_HOST: {{ ternary .Values.database.external.host (printf "%s-db" $full) (eq .Values.database.mode "external") | quote }}
+  CHART_DB_PORT: {{ ternary .Values.database.external.port 3306 (eq .Values.database.mode "external") | int | quote }}
+  CHART_DB_NAME: {{ .Values.database.name | quote }}
+  CHART_DB_USER: {{ .Values.database.user | quote }}
+  CHART_DB_TIMEZONES: {{ ternary "1" "0" .Values.database.timezones | quote }}
+  {{- if ne .Values.cache.mode "none" }}
+  CHART_CACHE_HOST: {{ ternary .Values.cache.external.host (printf "%s-cache" $full) (eq .Values.cache.mode "external") | quote }}
+  CHART_CACHE_PORT: {{ ternary .Values.cache.external.port 6379 (eq .Values.cache.mode "external") | int | quote }}
+  # Compiled templates stay in the pod; what pods must share is in Valkey.
+  GLPI_CACHE_DIR: /tmp/glpi-cache
+  {{- end }}
+  {{- if .Values.cron.enabled }}
+  GLPI_SYSTEM_CRON: "1"   # scheduled tasks run in the cron pod, not in visitors' requests
+  {{- end }}
+  GLPI_MARKETPLACE_ENABLE: {{ ternary "3" "0" .Values.glpi.marketplace | quote }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-config
+  labels: {{- $l | nindent 4 }}
+data:
+  site.json: |
+    {{- include "glpi.site" . | nindent 4 }}
+  php.ini: |
+    auto_prepend_file = /scripts/prepend.php
+    memory_limit = {{ .Values.php.memoryLimit }}
+    post_max_size = {{ .Values.php.uploadMaxSize }}
+    upload_max_filesize = {{ .Values.php.uploadMaxSize }}
+    date.timezone = {{ .Values.glpi.timezone | quote }}
+    session.cookie_secure = {{ ternary 1 0 (hasPrefix "https://" (include "glpi.url" .)) }}
+    ; Plugins on the data volume can change while PHP runs.
+    opcache.validate_timestamps = 1
+    opcache.revalidate_freq = 60
+    {{- with .Values.php.extraIni }}
+    {{- . | nindent 4 }}
+    {{- end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-scripts
+  labels: {{- $l | nindent 4 }}
+data: {{- (.Files.Glob "files/scripts/*.php").AsConfig | nindent 2 }}

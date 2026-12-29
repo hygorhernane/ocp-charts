@@ -1,0 +1,20 @@
+# Tested profile: your own database.
+size: small
+exposure:
+  host: ckan.example.com
+database:
+  mode: external
+  external:
+    host: postgres.example.com
+    existingSecret: ckan-external
+ckan:
+  admin:
+    existingSecret: ckan-external
+    email: admin@example.com
+  existingSecret: ckan-external
+cache:
+  mode: external
+  external: {host: valkey.example.com, existingSecret: ckan-external}
+search:
+  mode: external
+  external: {url: "http://solr.example.com:8983/solr/ckan"}

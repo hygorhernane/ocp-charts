@@ -1,0 +1,97 @@
+{{- if eq .Values.database.mode "bundled" }}
+{{- $name := printf "%s-db" (include "common.names.fullname" .) -}}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $name }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "database") | nindent 4 }}
+spec:
+  replicas: 1
+  serviceName: {{ $name }}
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "database") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "common.labels.selector" (dict "context" $ "component" "database") | nindent 8 }}
+    spec:
+      serviceAccountName: {{ include "common.names.serviceAccount" . }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- include "common.images.pullSecrets" . | nindent 6 }}
+      {{- include "common.security.pod" . | nindent 6 }}
+      terminationGracePeriodSeconds: 60
+      initContainers:
+        # OpenShift runs the pod with a user ID that has no name; initdb needs one. The image would add it to
+        # /etc/passwd itself, which a read-only root filesystem does not allow.
+        - name: user-name
+          image: {{ include "common.images.image" (dict "image" .Values.database.image "context" $) }}
+          imagePullPolicy: {{ .Values.database.image.pullPolicy }}
+          {{- include "common.security.container" . | nindent 10 }}
+          command: [bash, -c, 'cp /etc/passwd /user/passwd; whoami >/dev/null 2>&1 || echo "app:x:$(id -u):0::/tmp:/sbin/nologin" >> /user/passwd']
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 64Mi}
+          volumeMounts: [{name: user, mountPath: /user}]
+      containers:
+        - name: postgresql
+          image: {{ include "common.images.image" (dict "image" .Values.database.image "context" $) }}
+          imagePullPolicy: {{ .Values.database.image.pullPolicy }}
+          {{- include "common.security.container" . | nindent 10 }}
+          env:
+            - {name: POSTGRES_DB, value: {{ .Values.database.name | quote }}}
+            - {name: POSTGRES_USER, value: {{ .Values.database.user | quote }}}
+            - {name: POSTGRES_PASSWORD_FILE, value: /secrets/db-password}
+            - {name: PGDATA, value: /var/lib/postgresql/data/pgdata}
+          ports: [{name: postgresql, containerPort: 5432}]
+          startupProbe:
+            exec: {command: [pg_isready, -h, 127.0.0.1, -U, {{ .Values.database.user | quote }}, -d, {{ .Values.database.name | quote }}]}
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            exec: {command: [pg_isready, -h, 127.0.0.1, -U, {{ .Values.database.user | quote }}, -d, {{ .Values.database.name | quote }}]}
+            periodSeconds: 5
+          livenessProbe:
+            exec: {command: [pg_isready, -h, 127.0.0.1, -U, {{ .Values.database.user | quote }}, -d, {{ .Values.database.name | quote }}]}
+            periodSeconds: 20
+            failureThreshold: 6
+          {{- include "common.resources" (dict "resources" .Values.database.resources) | nindent 10 }}
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/postgresql/data}
+            - {name: tmp, mountPath: /tmp}
+            - {name: run, mountPath: /run/postgresql}
+            - {name: user, mountPath: /etc/passwd, subPath: passwd, readOnly: true}
+            - {name: secrets, mountPath: /secrets, readOnly: true}
+      volumes:
+        - {name: tmp, emptyDir: {}}
+        - {name: run, emptyDir: {}}
+        - {name: user, emptyDir: {}}
+        - name: secrets
+          secret:
+            secretName: {{ include "moodle.dbSecret" . }}
+            items: [{key: db-password, path: db-password}]
+      {{- with .Values.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        labels: {{- include "common.labels.selector" (dict "context" $ "component" "database") | nindent 10 }}
+      spec:
+        accessModes: [{{ .Values.persistence.database.accessMode }}]
+        {{- with .Values.persistence.database.storageClass }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources: {requests: {storage: {{ .Values.persistence.database.size }}}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "database") | nindent 4 }}
+spec:
+  ports: [{name: postgresql, port: 5432, targetPort: postgresql}]
+  selector: {{- include "common.labels.selector" (dict "context" $ "component" "database") | nindent 4 }}
+{{- end }}

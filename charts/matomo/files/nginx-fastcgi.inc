@@ -1,0 +1,23 @@
+fastcgi_pass 127.0.0.1:9000;
+fastcgi_param QUERY_STRING      $query_string;
+fastcgi_param REQUEST_METHOD    $request_method;
+fastcgi_param CONTENT_TYPE      $content_type;
+fastcgi_param CONTENT_LENGTH    $content_length;
+fastcgi_param REQUEST_URI       $request_uri;
+fastcgi_param DOCUMENT_URI      $document_uri;
+fastcgi_param DOCUMENT_ROOT     /var/www/html;
+fastcgi_param SERVER_PROTOCOL   $server_protocol;
+fastcgi_param GATEWAY_INTERFACE CGI/1.1;
+fastcgi_param SERVER_SOFTWARE   nginx;
+fastcgi_param REMOTE_ADDR       $remote_addr;
+fastcgi_param REMOTE_PORT       $remote_port;
+fastcgi_param SERVER_ADDR       $server_addr;
+fastcgi_param SERVER_PORT       $app_port;
+fastcgi_param SERVER_NAME       $host;
+fastcgi_param HTTPS             $app_https if_not_empty;
+fastcgi_param REDIRECT_STATUS   200;
+# Matomo gets the address nginx worked out.
+fastcgi_param HTTP_X_FORWARDED_FOR   $remote_addr;
+fastcgi_param HTTP_CLIENT_IP         "" if_not_empty;
+fastcgi_param HTTP_PROXY         "";
+fastcgi_read_timeout 300;

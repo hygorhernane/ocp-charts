@@ -1,0 +1,30 @@
+apiVersion: v2
+name: odoo
+description: Odoo Community (ERP, CRM, website, invoicing, inventory) for OpenShift (works on any Kubernetes). Installs and updates itself, runs under restricted-v2, with PostgreSQL included or your own.
+type: application
+version: 0.1.0
+appVersion: "20.0"
+kubeVersion: ">=1.31.0-0"
+home: https://github.com/hygorhernane/ocp-charts/tree/main/charts/odoo
+icon: https://raw.githubusercontent.com/hygorhernane/ocp-charts/main/charts/odoo/icon.svg
+sources:
+  - https://github.com/hygorhernane/ocp-charts/tree/main/charts/odoo
+  - https://github.com/hygorhernane/ocp-images/tree/main/apps/odoo
+  - https://github.com/odoo/odoo
+maintainers:
+  - name: Hygor Hernane
+    url: https://github.com/hygorhernane
+keywords: [odoo, erp, crm, invoicing, inventory, website, openshift]
+dependencies:
+  - name: common
+    version: 0.1.x
+    repository: file://../common
+annotations:
+  charts.openshift.io/name: Odoo Community
+  charts.openshift.io/provider: Hygor Hernane
+  charts.openshift.io/supportURL: https://github.com/hygorhernane/ocp-charts/issues
+  artifacthub.io/license: Apache-2.0
+  artifacthub.io/containsSecurityUpdates: "false"
+  artifacthub.io/changes: |
+    - kind: added
+      description: First version

@@ -1,0 +1,7 @@
+# Tested profile: lab (one replica, database and cache included).
+size: small
+exposure:
+  host: openproject.example.com
+openproject:
+  admin:
+    email: admin@example.com

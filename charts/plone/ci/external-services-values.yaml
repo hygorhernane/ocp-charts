@@ -1,0 +1,18 @@
+# Tested profile: your own database and mail server.
+size: small
+exposure:
+  host: portal.example.com
+database:
+  mode: external
+  external:
+    host: postgres.example.com
+    existingSecret: plone-external
+plone:
+  admin:
+    email: admin@example.com
+    existingSecret: plone-external
+  smtp:
+    enabled: true
+    host: smtp.example.com
+    username: portal
+    existingSecret: plone-external

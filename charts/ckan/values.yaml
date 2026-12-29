@@ -1,0 +1,178 @@
+## Option names follow CONVENTIONS.md at the repository root.
+
+global:
+  imageRegistry: ""        # replaces the registry of every image below
+  imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+commonLabels: {}
+
+image:
+  registry: quay.io
+  repository: hygorhernane/ckan
+  tag: ""                  # defaults to appVersion
+  digest: ""               # pin in production; wins over tag
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+## small | medium | large: resources and number of web workers per pod (2, 4, 8). Explicit values win.
+size: small
+resources: {}              # the web container
+workers: 0                 # 0: from size
+requestTimeoutSeconds: 120
+
+replicaCount: 1
+ha:
+  enabled: false           # 2+ replicas, PodDisruptionBudget, topology spread; needs ReadWriteMany data
+autoscaling:
+  enabled: false           # needs ReadWriteMany data
+  minReplicas: 2
+  maxReplicas: 6
+  targetCPUUtilizationPercentage: 75
+
+ckan:
+  ## Public address. Empty: built from exposure.host and exposure.tls.
+  url: ""
+  ## Secret with the key secret-key: sessions and API tokens depend on it. Empty: the chart generates one.
+  existingSecret: ""
+  ## Used once, on the first install. Password: 8 characters or more.
+  admin:
+    username: admin
+    email: ""              # required
+    existingSecret: ""     # key admin-password; empty: the chart generates one
+  siteTitle: Open data
+  siteDescription: ""
+  language: en             # for example pt_BR
+  timezone: UTC
+  maxUploadSizeMB: 100
+  ## Plugins of CKAN or of your own image (FROM ours, with the extension installed). Their tables are made and updated too.
+  plugins: [activity, text_view, image_view]
+  smtp:
+    enabled: false
+    host: ""
+    port: 587
+    security: starttls     # starttls | none (CKAN does not speak ssl from the start, port 465)
+    verifyCertificate: true
+    username: ""
+    existingSecret: ""     # key smtp-password
+    fromAddress: ""        # empty: the address of the administrator
+  config: {}               # any option of ckan.ini, for example {ckan.auth.create_user_via_web: false}; yours win over the chart's
+
+## The setup Job installs CKAN, updates its database and fills the search index when it misses something.
+setup:
+  backoffLimit: 3
+  timeoutSeconds: 7200
+  resources:
+    requests: {cpu: 250m, memory: 384Mi}
+    limits: {memory: 1Gi}
+
+## Background jobs of CKAN and its plugins, in their own pod.
+worker:
+  enabled: true
+  resources:
+    requests: {cpu: 50m, memory: 256Mi}
+    limits: {memory: 1Gi}
+
+database:
+  mode: bundled            # bundled (one PostgreSQL pod) | external
+  type: postgresql
+  name: ckan
+  user: ckan
+  external:
+    host: ""
+    port: 5432
+    sslMode: prefer        # disable | allow | prefer | require
+    existingSecret: ""     # key db-password
+  image:
+    registry: registry.access.redhat.com
+    repository: hi/postgresql
+    tag: "18"
+    digest: ""
+    pullPolicy: IfNotPresent
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {memory: 1Gi}
+
+## Valkey: the queue of background jobs.
+cache:
+  mode: bundled            # bundled (one Valkey pod) | external
+  external:
+    host: ""
+    port: 6379
+    existingSecret: ""     # key cache-password; empty: no password
+  image:
+    registry: quay.io
+    repository: hygorhernane/valkey
+    tag: "9.2.2"
+    digest: ""
+    pullPolicy: IfNotPresent
+  maxMemory: 128mb
+  resources:
+    requests: {cpu: 20m, memory: 64Mi}
+    limits: {memory: 512Mi}
+
+## Solr: the search. Its index can always be made again from the database.
+search:
+  mode: bundled            # bundled (one Solr pod) | external
+  external:
+    url: ""                # a core with CKAN's schema, for example http://solr.example.com:8983/solr/ckan
+  image:
+    registry: quay.io
+    repository: hygorhernane/solr
+    tag: "9.11.0"
+    digest: ""
+    pullPolicy: IfNotPresent
+  heap: 512m
+  resources:
+    requests: {cpu: 100m, memory: 768Mi}
+    limits: {memory: 1536Mi}
+
+persistence:
+  data:                    # uploaded files
+    existingClaim: ""
+    storageClass: ""       # empty: the cluster default
+    accessMode: ReadWriteOnce   # ReadWriteMany for ha.enabled, autoscaling or more than one replica
+    size: 10Gi
+  database:
+    storageClass: ""
+    accessMode: ReadWriteOnce
+    size: 10Gi
+  search:
+    storageClass: ""
+    accessMode: ReadWriteOnce
+    size: 5Gi
+
+## Leave UIDs empty on OpenShift. On plain Kubernetes set fsGroup, for example 65532.
+podSecurityContext: {}
+containerSecurityContext:
+  readOnlyRootFilesystem: true
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+service:
+  type: ClusterIP
+  port: 5000
+
+## auto = Route on OpenShift, Ingress elsewhere. Also: route, ingress, none.
+exposure:
+  type: auto
+  host: ""                 # required unless type is none or ckan.url is set
+  annotations: {}
+  tls:
+    enabled: true
+    termination: edge
+  ingress:
+    className: ""
+    tlsSecretName: ""
+
+networkPolicy:
+  enabled: true            # only the web port is reachable; database, cache and search only from CKAN's pods
+
+extraEnv: []               # added to every CKAN container
+nodeSelector: {}
+tolerations: []
+affinity: {}

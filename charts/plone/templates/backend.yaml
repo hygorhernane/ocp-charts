@@ -1,0 +1,62 @@
+{{- $name := printf "%s-backend" (include "common.names.fullname" .) -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "backend") | nindent 4 }}
+spec:
+  {{- if not .Values.autoscaling.enabled }}
+  replicas: {{ include "plone.replicas" . }}
+  {{- end }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxUnavailable: 0, maxSurge: 1}
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "backend") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "plone.pod.labels" (dict "context" $ "component" "backend") | nindent 8 }}
+      annotations:   # new scripts restart the pods; settings are in the database and do not
+        checksum/scripts: {{ (.Files.Glob "files/scripts/*").AsConfig | sha256sum }}
+    spec:
+      {{- include "plone.pod.common" (dict "context" $ "component" "backend") | nindent 6 }}
+      terminationGracePeriodSeconds: {{ add (int .Values.requestTimeoutSeconds) 20 }}
+      initContainers:
+        - name: wait-for-setup
+          {{- include "plone.container.common" . | nindent 10 }}
+          command: [{{ include "plone.python" . }}, /scripts/wait.py]
+          env: {{- include "plone.env" . | nindent 12 }}
+          volumeMounts: {{- include "plone.mounts" . | nindent 12 }}
+          resources:
+            requests: {cpu: 20m, memory: 64Mi}
+            limits: {memory: 256Mi}
+      containers:
+        - name: plone
+          {{- include "plone.container.common" . | nindent 10 }}
+          command: [{{ include "plone.python" . }}, /scripts/gate.py]
+          env:
+            {{- include "plone.env" . | nindent 12 }}
+            - {name: THREADS, value: {{ include "plone.workers" . | quote }}}
+            - {name: MAX_REQUEST_MB, value: {{ mul 2 (int .Values.plone.maxUploadSizeMB) | quote }}}   # files travel as text, a third bigger
+            - {name: STOP_SECONDS, value: {{ .Values.requestTimeoutSeconds | quote }}}
+            - {name: ACCESS_LOG, value: "false"}   # nginx writes one
+          ports: [{name: http, containerPort: 8080}, {name: status, containerPort: 8081}]
+          startupProbe: {httpGet: {path: /health, port: status}, periodSeconds: 2, timeoutSeconds: 5, failureThreshold: 90}
+          readinessProbe: {httpGet: {path: /chart-ready, port: http}, periodSeconds: 5, timeoutSeconds: 10}
+          livenessProbe: {httpGet: {path: /chart-health, port: http}, initialDelaySeconds: 30, periodSeconds: 30, timeoutSeconds: 20, failureThreshold: 6}
+          lifecycle: {preStop: {sleep: {seconds: 10}}}
+          {{- include "plone.backend.resources" . | nindent 10 }}
+          volumeMounts: {{- include "plone.mounts" . | nindent 12 }}
+      volumes: {{- include "plone.volumes" . | nindent 8 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "backend") | nindent 4 }}
+spec:
+  ports:
+    - {name: http, port: 8080, targetPort: http}
+    - {name: status, port: 8081, targetPort: status}
+  selector: {{- include "common.labels.selector" (dict "context" $ "component" "backend") | nindent 4 }}
+{{- include "plone.scaling" (dict "context" $ "name" $name "component" "backend") }}

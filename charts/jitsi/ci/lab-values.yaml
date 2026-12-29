@@ -1,0 +1,4 @@
+exposure:
+  host: meet.example.com
+bridge:
+  media: {type: nodePort, port: 31000, publicIPs: [192.0.2.10]}

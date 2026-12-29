@@ -1,0 +1,10 @@
+exposure:
+  host: meet.example.com
+jitsi:
+  existingSecret: meet-inner-accounts
+  login: {enabled: true, usersSecret: meet-users}
+  maxParticipants: 50
+  language: ptBR
+  config: {startWithVideoMuted: true}
+bridge:
+  media: {type: loadBalancer, port: 10000, publicIPs: [192.0.2.20, 192.0.2.21]}

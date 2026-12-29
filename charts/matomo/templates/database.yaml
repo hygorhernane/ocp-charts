@@ -1,0 +1,98 @@
+{{- if eq .Values.database.mode "bundled" }}
+{{- $name := printf "%s-db" (include "common.names.fullname" .) -}}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $name }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "database") | nindent 4 }}
+spec:
+  replicas: 1
+  serviceName: {{ $name }}
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "database") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "common.labels.selector" (dict "context" $ "component" "database") | nindent 8 }}
+    spec:
+      serviceAccountName: {{ include "common.names.serviceAccount" . }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- include "common.images.pullSecrets" . | nindent 6 }}
+      {{- include "common.security.pod" . | nindent 6 }}
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: mariadb
+          image: {{ include "common.images.image" (dict "image" .Values.database.image "context" $) }}
+          imagePullPolicy: {{ .Values.database.image.pullPolicy }}
+          {{- include "common.security.container" . | nindent 10 }}
+          args:
+            - mariadbd
+            - --skip-log-error   # log to the container's output
+            - --datadir=/var/lib/mysql/data
+            - --socket=/run/mariadb/mariadb.sock
+            - --innodb-buffer-pool-size={{ .Values.database.bufferPoolSize }}
+            - --tmpdir=/tmp   # the default, /var/tmp, is read-only here
+            - --max-allowed-packet=64M
+          env:
+            - {name: MARIADB_DATABASE, value: {{ .Values.database.name | quote }}}
+            - {name: MARIADB_USER, value: {{ .Values.database.user | quote }}}
+            - {name: MARIADB_PASSWORD_FILE, value: /secrets/db-password}
+            - {name: MARIADB_ROOT_PASSWORD_FILE, value: /secrets/db-root-password}
+            - {name: MARIADB_ROOT_HOST, value: localhost}
+            - {name: MARIADB_AUTO_UPGRADE, value: "1"}
+            - {name: TMPDIR, value: /tmp}
+          ports: [{name: mariadb, containerPort: 3306}]
+          {{- $ping := list "mariadb" "--defaults-file=/var/lib/mysql/data/.my-healthcheck.cnf" "--host=127.0.0.1" "--protocol=tcp" "-e" "SELECT 1" | toJson }}
+          startupProbe:
+            exec: {command: {{ $ping }}}
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 120
+          readinessProbe:
+            exec: {command: {{ $ping }}}
+            periodSeconds: 5
+            timeoutSeconds: 5
+          livenessProbe:
+            exec: {command: {{ $ping }}}
+            periodSeconds: 20
+            timeoutSeconds: 10
+            failureThreshold: 6
+          {{- include "common.resources" (dict "resources" .Values.database.resources) | nindent 10 }}
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/mysql}
+            - {name: tmp, mountPath: /tmp}
+            - {name: run, mountPath: /run/mariadb}
+            - {name: secrets, mountPath: /secrets, readOnly: true}
+      volumes:
+        - {name: tmp, emptyDir: {}}
+        - {name: run, emptyDir: {}}
+        - name: secrets
+          secret:
+            secretName: {{ include "matomo.dbSecret" . }}
+            items: [{key: db-password, path: db-password}, {key: db-root-password, path: db-root-password}]
+      {{- with .Values.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        labels: {{- include "common.labels.selector" (dict "context" $ "component" "database") | nindent 10 }}
+      spec:
+        accessModes: [{{ .Values.persistence.database.accessMode }}]
+        {{- with .Values.persistence.database.storageClass }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources: {requests: {storage: {{ .Values.persistence.database.size }}}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "database") | nindent 4 }}
+spec:
+  ports: [{name: mariadb, port: 3306, targetPort: mariadb}]
+  selector: {{- include "common.labels.selector" (dict "context" $ "component" "database") | nindent 4 }}
+{{- end }}

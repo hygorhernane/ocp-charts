@@ -1,0 +1,17 @@
+# Tested profile: your own database.
+size: small
+exposure:
+  host: openproject.example.com
+database:
+  mode: external
+  external:
+    host: postgres.example.com
+    existingSecret: openproject-external
+openproject:
+  admin:
+    existingSecret: openproject-external
+    email: admin@example.com
+  existingSecret: openproject-external
+cache:
+  mode: external
+  external: {host: memcached.example.com}

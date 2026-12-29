@@ -1,0 +1,12 @@
+size: medium
+ha:
+  enabled: true
+exposure:
+  host: meet.example.com
+jitsi:
+  login: {enabled: true}
+bridge:
+  media:
+    type: loadBalancer
+    publicIPs: [192.0.2.20]
+    annotations: {metallb.io/loadBalancerIPs: 192.0.2.20, metallb.io/allow-shared-ip: jitsi}

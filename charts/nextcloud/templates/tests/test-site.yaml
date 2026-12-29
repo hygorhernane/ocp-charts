@@ -1,0 +1,28 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ include "common.names.fullname" . }}-test
+  labels: {{- include "nextcloud.pod.labels" (dict "context" $ "component" "test") | nindent 4 }}
+  annotations:
+    helm.sh/hook: test
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  restartPolicy: Never
+  {{- include "nextcloud.pod.common" . | nindent 2 }}
+  containers:
+    - name: test
+      {{- include "nextcloud.container.common" . | nindent 6 }}
+      command: [/usr/local/bin/nextcloud-entrypoint, php, /scripts/test.php]
+      envFrom:
+        - configMapRef:
+            name: {{ include "common.names.fullname" . }}-env
+      env:
+        - {name: TEST_URL, value: "http://{{ include "common.names.fullname" . }}:{{ .Values.service.port }}"}
+        {{- if .Values.cron.enabled }}
+        - {name: CRON_INTERVAL, value: {{ .Values.cron.intervalSeconds | int | quote }}}
+        {{- end }}
+      resources:
+        requests: {cpu: 50m, memory: 128Mi}
+        limits: {memory: 512Mi}
+      volumeMounts: {{- include "nextcloud.mounts" . | nindent 8 }}
+  volumes: {{- include "nextcloud.volumes" (dict "context" $) | nindent 4 }}

@@ -1,0 +1,65 @@
+{{- $full := include "common.names.fullname" . -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $full }}-xmpp
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "xmpp") | nindent 4 }}
+spec:
+  replicas: 1   # the meetings live in its memory
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "xmpp") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "common.labels.selector" (dict "context" $ "component" "xmpp") | nindent 8 }}
+      annotations:
+        checksum/config: {{ printf "%s%s" (tpl (.Files.Get "files/prosody.cfg.lua") .) (.Files.Get "files/prosody.sh") | sha256sum }}
+    spec:
+      {{- include "jitsi.pod" (dict "context" $ "component" "xmpp") | nindent 6 }}
+      containers:
+        - name: prosody
+          {{- include "jitsi.container" (dict "context" $ "image" .Values.xmpp.image) | nindent 10 }}
+          command: [bash, /chart/prosody.sh]
+          env:
+            - name: JICOFO_AUTH_PASSWORD
+              valueFrom: {secretKeyRef: {name: {{ include "jitsi.secret" . }}, key: jicofo-password}}
+            - name: JVB_AUTH_PASSWORD
+              valueFrom: {secretKeyRef: {name: {{ include "jitsi.secret" . }}, key: jvb-password}}
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          ports: [{name: xmpp, containerPort: 5222}, {name: http, containerPort: 5280}]
+          readinessProbe: {tcpSocket: {port: xmpp}, periodSeconds: 3}
+          livenessProbe: {tcpSocket: {port: xmpp}, initialDelaySeconds: 20, periodSeconds: 20, timeoutSeconds: 5}
+          {{- include "common.resources" (dict "resources" .Values.xmpp.resources) | nindent 10 }}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+            - {name: data, mountPath: /var/lib/prosody}
+            - {name: config, mountPath: /etc/prosody/prosody.cfg.lua, subPath: prosody.cfg.lua, readOnly: true}
+            - {name: config, mountPath: /chart, readOnly: true}
+            {{- if .Values.jitsi.login.enabled }}
+            - {name: users, mountPath: /users, readOnly: true}
+            {{- end }}
+      volumes:
+        - {name: tmp, emptyDir: {}}
+        - {name: data, emptyDir: {}}   # accounts are made again at each start
+        - {name: config, configMap: {name: {{ $full }}}}
+        {{- if .Values.jitsi.login.enabled }}
+        - name: users
+          secret:
+            {{- if .Values.jitsi.login.usersSecret }}
+            secretName: {{ .Values.jitsi.login.usersSecret }}
+            {{- else }}
+            secretName: {{ $full }}
+            items: [{key: admin-password, path: admin}]
+            {{- end }}
+        {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}-xmpp
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "xmpp") | nindent 4 }}
+spec:
+  ports: [{name: xmpp, port: 5222, targetPort: xmpp}, {name: http, port: 5280, targetPort: http}]
+  selector: {{- include "common.labels.selector" (dict "context" $ "component" "xmpp") | nindent 4 }}

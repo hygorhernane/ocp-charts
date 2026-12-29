@@ -1,0 +1,30 @@
+apiVersion: v2
+name: moodle
+description: Moodle LMS for OpenShift (works on any Kubernetes). Installs and upgrades itself, runs under restricted-v2, with PostgreSQL and Valkey included or your own.
+type: application
+version: 0.1.0
+appVersion: "5.3.2"
+kubeVersion: ">=1.31.0-0"
+home: https://github.com/hygorhernane/ocp-charts/tree/main/charts/moodle
+icon: https://raw.githubusercontent.com/hygorhernane/ocp-charts/main/charts/moodle/icon.svg
+sources:
+  - https://github.com/hygorhernane/ocp-charts/tree/main/charts/moodle
+  - https://github.com/hygorhernane/ocp-images/tree/main/apps/moodle-fpm
+  - https://github.com/moodle/moodle
+maintainers:
+  - name: Hygor Hernane
+    url: https://github.com/hygorhernane
+keywords: [moodle, lms, education, e-learning, php, openshift]
+dependencies:
+  - name: common
+    version: 0.1.x
+    repository: file://../common
+annotations:
+  charts.openshift.io/name: Moodle
+  charts.openshift.io/provider: Hygor Hernane
+  charts.openshift.io/supportURL: https://github.com/hygorhernane/ocp-charts/issues
+  artifacthub.io/license: Apache-2.0
+  artifacthub.io/containsSecurityUpdates: "false"
+  artifacthub.io/changes: |
+    - kind: added
+      description: First version

@@ -1,0 +1,20 @@
+Jitsi Meet is starting in namespace {{ .Release.Namespace }}.
+
+Address:  {{ include "jitsi.url" . }}
+{{- if .Values.jitsi.login.enabled }}
+{{- if .Values.jitsi.login.usersSecret }}
+Accounts that may start a meeting: the keys of the Secret {{ .Values.jitsi.login.usersSecret }}. After a change: kubectl -n {{ .Release.Namespace }} rollout restart deployment/{{ include "common.names.fullname" . }}-xmpp
+{{- else }}
+User:     admin
+Password: kubectl -n {{ .Release.Namespace }} get secret {{ include "common.names.fullname" . }} -o jsonpath='{.data.admin-password}' | base64 -d
+{{- end }}
+{{- else }}
+Anybody who has this address can start a meeting (jitsi.login.enabled=false).
+{{- end }}
+
+Browsers must reach these addresses directly; open them in your firewall:
+{{- range $i := until (int (include "jitsi.bridges" .)) }}
+  UDP {{ add (int $.Values.bridge.media.port) $i }} on {{ join ", " $.Values.bridge.media.publicIPs }}
+{{- end }}
+
+Check:    helm test {{ .Release.Name }} -n {{ .Release.Namespace }}

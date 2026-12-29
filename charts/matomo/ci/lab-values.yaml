@@ -1,0 +1,7 @@
+# Tested profile: lab (one replica, database included).
+size: small
+exposure:
+  host: matomo.example.com
+matomo:
+  admin:
+    email: admin@example.com

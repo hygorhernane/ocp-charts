@@ -1,0 +1,50 @@
+{{- $full := include "common.names.fullname" . -}}
+{{- $l := include "common.labels.selector" (dict "context" $) -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-env
+  labels: {{- $l | nindent 4 }}
+data:
+  NEXTCLOUD_EXTRA_CONFIG: /scripts/config.php
+  CHART_URL: {{ include "nextcloud.url" . | quote }}
+  CHART_DB_TYPE: {{ .Values.database.type }}
+  CHART_DB_HOST: {{ include "nextcloud.dbHost" . | quote }}
+  CHART_DB_PORT: {{ include "nextcloud.dbPort" . | quote }}
+  CHART_DB_NAME: {{ .Values.database.name | quote }}
+  CHART_DB_USER: {{ .Values.database.user | quote }}
+  CHART_DB_PREFIX: {{ .Values.database.tablePrefix | quote }}
+  {{- if ne .Values.cache.mode "none" }}
+  CHART_CACHE_HOST: {{ include "nextcloud.cacheHost" . | quote }}
+  CHART_CACHE_PORT: {{ include "nextcloud.cachePort" . | quote }}
+  {{- end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-config
+  labels: {{- $l | nindent 4 }}
+data:
+  site.json: |
+    {{- include "nextcloud.site" . | nindent 4 }}
+  php.ini: |
+    auto_prepend_file = /scripts/prepend.php
+    memory_limit = {{ .Values.php.memoryLimit }}
+    post_max_size = {{ .Values.php.uploadMaxSize }}
+    upload_max_filesize = {{ .Values.php.uploadMaxSize }}
+    redis.session.locking_enabled = 1
+    redis.session.lock_retries = -1
+    redis.session.lock_wait_time = 10000
+    ; apps from the app store may change on the volume: every pod looks for changes once a minute
+    opcache.validate_timestamps = 1
+    opcache.revalidate_freq = 60
+    {{- with .Values.php.extraIni }}
+    {{- . | nindent 4 }}
+    {{- end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-scripts
+  labels: {{- $l | nindent 4 }}
+data: {{- (.Files.Glob "files/scripts/*.php").AsConfig | nindent 2 }}

@@ -1,0 +1,7 @@
+# Tested profile: lab (one replica, database included).
+size: small
+exposure:
+  host: drupal.example.com
+drupal:
+  admin:
+    email: admin@example.com

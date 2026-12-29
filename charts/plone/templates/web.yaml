@@ -1,0 +1,70 @@
+{{- $full := include "common.names.fullname" . -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "web") | nindent 4 }}
+spec:
+  {{- if not .Values.autoscaling.enabled }}
+  replicas: {{ include "plone.replicas" . }}
+  {{- end }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxUnavailable: 0, maxSurge: 1}
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "web") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "plone.pod.labels" (dict "context" $ "component" "web") | nindent 8 }}
+      annotations:
+        checksum/nginx: {{ include "plone.nginx.site" . | sha256sum }}
+    spec:
+      {{- include "plone.pod.common" (dict "context" $ "component" "web") | nindent 6 }}
+      terminationGracePeriodSeconds: {{ add (int .Values.requestTimeoutSeconds) 20 }}
+      containers:
+        - name: volto
+          image: {{ include "common.images.image" (dict "image" .Values.frontend.image "context" $) }}
+          imagePullPolicy: {{ .Values.frontend.image.pullPolicy }}
+          {{- include "common.security.container" . | nindent 10 }}
+          env:
+            - {name: RAZZLE_INTERNAL_API_PATH, value: "http://127.0.0.1:8082/Plone"}
+            - {name: RAZZLE_API_PATH, value: {{ include "plone.url" . | quote }}}
+            - {name: RAZZLE_PUBLIC_URL, value: {{ include "plone.url" . | quote }}}
+            - {name: RAZZLE_BIND_ADDRESS, value: "127.0.0.1"}
+            {{- with .Values.frontend.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          lifecycle: {preStop: {sleep: {seconds: 14}}}   # after nginx
+          {{- include "plone.frontend.resources" . | nindent 10 }}
+          volumeMounts: [{name: tmp, mountPath: /tmp}]
+        - name: nginx
+          image: {{ include "common.images.image" (dict "image" .Values.nginx.image "context" $) }}
+          imagePullPolicy: {{ .Values.nginx.image.pullPolicy }}
+          {{- include "common.security.container" . | nindent 10 }}
+          ports: [{name: http, containerPort: 8080}]
+          startupProbe: {httpGet: {path: /chart-ready, port: http}, periodSeconds: 2, timeoutSeconds: 5, failureThreshold: 90}
+          readinessProbe: {httpGet: {path: /chart-ready, port: http}, periodSeconds: 5, timeoutSeconds: 10}
+          livenessProbe: {httpGet: {path: /chart-ready, port: http}, periodSeconds: 30, timeoutSeconds: 20, failureThreshold: 6}
+          lifecycle: {preStop: {sleep: {seconds: 10}}}
+          {{- include "common.resources" (dict "resources" .Values.nginx.resources) | nindent 10 }}
+          volumeMounts:
+            - {name: site, mountPath: /etc/nginx/conf.d/default.conf, subPath: site.conf, readOnly: true}
+            - {name: tmp-nginx, mountPath: /tmp}
+      volumes:
+        - {name: tmp, emptyDir: {}}
+        - name: tmp-nginx
+          emptyDir: {sizeLimit: {{ add (mul 6 (int .Values.plone.maxUploadSizeMB)) 256 }}Mi}
+        - name: site
+          configMap: {name: {{ $full }}-nginx}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "web") | nindent 4 }}
+spec:
+  type: {{ .Values.service.type }}
+  ports:
+    - {name: http, port: {{ .Values.service.port }}, targetPort: http, protocol: TCP}
+  selector: {{- include "common.labels.selector" (dict "context" $ "component" "web") | nindent 4 }}
+{{- include "plone.scaling" (dict "context" $ "name" $full "component" "web") }}

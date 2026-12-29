@@ -1,0 +1,57 @@
+{{- if eq .Values.cache.mode "bundled" }}
+{{- $name := printf "%s-cache" (include "common.names.fullname" .) -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "cache") | nindent 4 }}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "cache") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "common.labels.selector" (dict "context" $ "component" "cache") | nindent 8 }}
+    spec:
+      serviceAccountName: {{ include "common.names.serviceAccount" . }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- include "common.images.pullSecrets" . | nindent 6 }}
+      {{- include "common.security.pod" . | nindent 6 }}
+      containers:
+        - name: valkey
+          image: {{ include "common.images.image" (dict "image" .Values.cache.image "context" $) }}
+          imagePullPolicy: {{ .Values.cache.image.pullPolicy }}
+          {{- include "common.security.container" . | nindent 10 }}
+          args: [valkey-server, /etc/valkey/valkey.conf, --maxmemory, {{ .Values.cache.maxMemory | quote }}, --maxmemory-policy, allkeys-lru]
+          env: [{name: VALKEY_PASSWORD_FILE, value: /secrets/cache-password}]
+          ports: [{name: valkey, containerPort: 6379}]
+          readinessProbe: {tcpSocket: {port: valkey}, periodSeconds: 5}
+          livenessProbe: {tcpSocket: {port: valkey}, periodSeconds: 20}
+          {{- include "common.resources" (dict "resources" .Values.cache.resources) | nindent 10 }}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+            - {name: secrets, mountPath: /secrets, readOnly: true}
+      volumes:
+        - {name: data, emptyDir: {}}
+        - name: secrets
+          secret:
+            secretName: {{ include "glpi.cacheSecret" . }}
+            items: [{key: cache-password, path: cache-password}]
+      {{- with .Values.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "cache") | nindent 4 }}
+spec:
+  ports: [{name: valkey, port: 6379, targetPort: valkey}]
+  selector: {{- include "common.labels.selector" (dict "context" $ "component" "cache") | nindent 4 }}
+{{- end }}

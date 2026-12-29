@@ -1,0 +1,31 @@
+{{- if eq (include "common.exposure.type" .) "route" }}
+{{- $full := include "common.names.fullname" . }}
+{{- range $r := list (dict "name" $full "service" $full "port" "http" "path" "" "timeout" "5m") (dict "name" (printf "%s-collaboration" $full) "service" (printf "%s-collaboration" $full) "port" "websocket" "path" "/hocuspocus" "timeout" "1h") }}
+{{- if or (eq $r.port "http") (and $.Values.collaboration.enabled (not $.Values.collaboration.url)) }}
+---
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: {{ $r.name }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "web") | nindent 4 }}
+  annotations: {{- toYaml (merge (deepCopy $.Values.exposure.annotations) (dict "haproxy.router.openshift.io/timeout" $r.timeout)) | nindent 4 }}
+spec:
+  {{- with $.Values.exposure.host }}
+  host: {{ . }}
+  {{- end }}
+  {{- with $r.path }}
+  path: {{ . }}
+  {{- end }}
+  to:
+    kind: Service
+    name: {{ $r.service }}
+  port:
+    targetPort: {{ $r.port }}
+  {{- if $.Values.exposure.tls.enabled }}
+  tls:
+    termination: {{ $.Values.exposure.tls.termination }}
+    insecureEdgeTerminationPolicy: Redirect
+  {{- end }}
+{{- end }}
+{{- end }}
+{{- end }}

@@ -1,0 +1,8 @@
+Plone is being installed in namespace {{ .Release.Namespace }}. The first install takes a few minutes.
+
+Address:  {{ include "plone.url" . }}   (sign in at /login)
+User:     {{ .Values.plone.admin.username }}
+Password: kubectl -n {{ .Release.Namespace }} get secret {{ include "plone.adminSecret" . }} -o jsonpath='{.data.admin-password}' | base64 -d
+
+Progress: kubectl -n {{ .Release.Namespace }} get pods,jobs -l app.kubernetes.io/instance={{ .Release.Name }}
+Check:    helm test {{ .Release.Name }} -n {{ .Release.Namespace }}

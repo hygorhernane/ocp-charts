@@ -1,0 +1,38 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- $full := include "common.names.fullname" . -}}
+{{- range $c, $port := dict "database" 3306 "cache" 6379 }}
+{{- if eq (index $.Values $c "mode") "bundled" }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $full }}-{{ $c }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" $c) | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" $c) | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "common.labels.selector" (dict "context" $) | nindent 14 }}
+              glpi-data: "true"
+      ports: [{port: {{ $port }}, protocol: TCP}]
+---
+{{- end }}
+{{- end }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "web") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "common.labels.selector" (dict "context" $) | nindent 6 }}
+      glpi-data: "true"
+  policyTypes: [Ingress]
+  ingress:
+    # A number, not the port name: with a name, OpenShift 5.0's network let other ports of the pod through.
+    - ports: [{port: 8080, protocol: TCP}]
+{{- end }}

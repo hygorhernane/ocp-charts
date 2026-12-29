@@ -1,0 +1,14 @@
+# Tested profile: your own PostgreSQL.
+size: small
+exposure:
+  host: limesurvey.example.com
+database:
+  mode: external
+  type: postgresql
+  external:
+    host: postgresql.example.com
+    existingSecret: limesurvey-external
+limesurvey:
+  admin:
+    email: admin@example.com
+    existingSecret: limesurvey-external

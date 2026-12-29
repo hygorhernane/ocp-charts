@@ -1,0 +1,31 @@
+{{- if eq (include "common.exposure.type" .) "ingress" }}
+{{- include "common.validate.required" (dict "value" .Values.exposure.host "name" "exposure.host" "hint" "an Ingress needs a host name") }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "common.names.fullname" . }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "web") | nindent 4 }}
+  {{- with .Values.exposure.annotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .Values.exposure.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  {{- if and .Values.exposure.tls.enabled .Values.exposure.ingress.tlsSecretName }}
+  tls:
+    - hosts: [{{ .Values.exposure.host | quote }}]
+      secretName: {{ .Values.exposure.ingress.tlsSecretName }}
+  {{- end }}
+  rules:
+    - host: {{ .Values.exposure.host | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "common.names.fullname" . }}
+                port:
+                  name: http
+{{- end }}

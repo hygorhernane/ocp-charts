@@ -12,6 +12,7 @@ spec:
       labels: {{- include "common.labels.standard" (dict "context" $ "component" "web") | nindent 8 }}
     spec:
       serviceAccountName: {{ include "common.names.serviceAccount" . }}
+      enableServiceLinks: false
       {{- include "common.images.pullSecrets" . | nindent 6 }}
       {{- include "common.security.pod" . | nindent 6 }}
       {{- if .Values.ha.enabled }}

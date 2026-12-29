@@ -1,0 +1,52 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- $full := include "common.names.fullname" . -}}
+{{- $own := include "common.labels.selector" (dict "context" $) -}}
+# Numbers, not port names: with a name, OpenShift 5.0's network let other ports of the pod through.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "web") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "web") | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - ports: [{port: 8080, protocol: TCP}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $full }}-bridge
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "bridge") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "bridge") | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - ports:   # sound and pictures, from everywhere
+        {{- range $i := until (int (include "jitsi.bridges" .)) }}
+        - {port: {{ add (int $.Values.bridge.media.port) $i }}, protocol: UDP}
+        {{- end }}
+    - from:
+        - podSelector:
+            matchLabels: {{- $own | nindent 14 }}
+      ports: [{port: 8080, protocol: TCP}, {port: 9090, protocol: TCP}]
+{{- range list "xmpp" "focus" }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $full }}-{{ . }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" .) | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" .) | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {{- $own | nindent 14 }}
+      ports: {{ ternary "[{port: 5222, protocol: TCP}, {port: 5280, protocol: TCP}]" "[{port: 8888, protocol: TCP}]" (eq . "xmpp") }}
+{{- end }}
+{{- end }}

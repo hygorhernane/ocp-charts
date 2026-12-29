@@ -1,0 +1,4 @@
+# Tested profile: lab (one replica, database and cache included).
+size: small
+exposure:
+  host: moodle.example.com

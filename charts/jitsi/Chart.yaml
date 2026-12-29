@@ -1,0 +1,30 @@
+apiVersion: v2
+name: jitsi
+description: Jitsi Meet (video meetings in the browser) for OpenShift (works on any Kubernetes). Runs under restricted-v2, open to guests or with a sign-in to start meetings, with one or more video bridges.
+type: application
+version: 0.1.0
+appVersion: "11653"
+kubeVersion: ">=1.31.0-0"
+home: https://github.com/hygorhernane/ocp-charts/tree/main/charts/jitsi
+icon: https://raw.githubusercontent.com/hygorhernane/ocp-charts/main/charts/jitsi/icon.svg
+sources:
+  - https://github.com/hygorhernane/ocp-charts/tree/main/charts/jitsi
+  - https://github.com/hygorhernane/ocp-images/tree/main/apps/jitsi-web
+  - https://github.com/jitsi/jitsi-meet
+maintainers:
+  - name: Hygor Hernane
+    url: https://github.com/hygorhernane
+keywords: [jitsi, video, meetings, conference, webrtc, openshift]
+dependencies:
+  - name: common
+    version: 0.1.x
+    repository: file://../common
+annotations:
+  charts.openshift.io/name: Jitsi Meet
+  charts.openshift.io/provider: Hygor Hernane
+  charts.openshift.io/supportURL: https://github.com/hygorhernane/ocp-charts/issues
+  artifacthub.io/license: Apache-2.0
+  artifacthub.io/containsSecurityUpdates: "false"
+  artifacthub.io/changes: |
+    - kind: added
+      description: First version

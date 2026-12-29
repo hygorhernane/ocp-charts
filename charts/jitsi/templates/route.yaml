@@ -1,0 +1,22 @@
+{{- if eq (include "common.exposure.type" .) "route" }}
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: {{ include "common.names.fullname" . }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "web") | nindent 4 }}
+  annotations: {{- toYaml (merge (deepCopy .Values.exposure.annotations) (dict "haproxy.router.openshift.io/timeout" "1h")) | nindent 4 }}
+spec:
+  {{- with .Values.exposure.host }}
+  host: {{ . }}
+  {{- end }}
+  to:
+    kind: Service
+    name: {{ include "common.names.fullname" . }}
+  port:
+    targetPort: http
+  {{- if .Values.exposure.tls.enabled }}
+  tls:
+    termination: {{ .Values.exposure.tls.termination }}
+    insecureEdgeTerminationPolicy: Redirect
+  {{- end }}
+{{- end }}

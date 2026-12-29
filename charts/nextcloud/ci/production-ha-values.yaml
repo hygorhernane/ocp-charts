@@ -1,0 +1,13 @@
+# Tested profile: two web replicas with shared data, and Collabora. Set your own storage class with ReadWriteMany.
+size: medium
+ha:
+  enabled: true
+exposure:
+  host: cloud.example.com
+persistence:
+  data:
+    accessMode: ReadWriteMany
+    size: 100Gi
+collabora:
+  enabled: true
+  host: office.example.com

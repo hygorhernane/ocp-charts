@@ -1,0 +1,14 @@
+# Tested profile: your own database server.
+size: small
+exposure:
+  host: drupal.example.com
+database:
+  mode: external
+  type: postgresql
+  external:
+    host: db.example.com
+    existingSecret: drupal-external
+drupal:
+  admin:
+    email: admin@example.com
+    existingSecret: drupal-external

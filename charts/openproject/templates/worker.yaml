@@ -1,0 +1,33 @@
+{{- if .Values.worker.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "common.names.fullname" . }}-worker
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "worker") | nindent 4 }}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "worker") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "openproject.pod.labels" (dict "context" $ "component" "worker") | nindent 8 }}
+      annotations: {{- include "openproject.pod.annotations" . | nindent 8 }}
+    spec:
+      {{- include "openproject.pod.common" . | nindent 6 }}
+      terminationGracePeriodSeconds: 120   # a running job may finish
+      initContainers:
+        {{- include "openproject.initWait" . | nindent 8 }}
+      containers:
+        - name: worker
+          {{- include "openproject.container.common" . | nindent 10 }}
+          command: [/usr/local/bin/openproject-entrypoint, bundle, exec, good_job, start, --probe-port=7001]
+          {{- include "openproject.envFrom" . | nindent 10 }}
+          env: {{- include "openproject.env" . | nindent 12 }}
+          ports: [{name: probe, containerPort: 7001}]
+          startupProbe: {httpGet: {path: /status/started, port: probe}, periodSeconds: 5, timeoutSeconds: 5, failureThreshold: 60}
+          livenessProbe: {httpGet: {path: /status/started, port: probe}, periodSeconds: 30, timeoutSeconds: 20, failureThreshold: 6}
+          {{- include "common.resources" (dict "resources" .Values.worker.resources) | nindent 10 }}
+          volumeMounts: {{- include "openproject.mounts" . | nindent 12 }}
+      volumes: {{- include "openproject.volumes" . | nindent 8 }}
+{{- end }}

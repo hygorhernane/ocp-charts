@@ -1,0 +1,50 @@
+{{- $full := include "common.names.fullname" . -}}
+{{- $l := include "common.labels.selector" (dict "context" $) -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-env
+  labels: {{- $l | nindent 4 }}
+data:
+  MOODLE_URL: {{ include "moodle.url" . | quote }}
+  MOODLE_DATABASE_TYPE: {{ index (dict "postgresql" "pgsql" "mariadb" "mariadb" "mysql" "mysqli") .Values.database.type }}
+  MOODLE_DATABASE_HOST: {{ ternary .Values.database.external.host (printf "%s-db" $full) (eq .Values.database.mode "external") | quote }}
+  {{- if and (eq .Values.database.mode "external") .Values.database.external.port }}
+  MOODLE_DATABASE_PORT: {{ .Values.database.external.port | toString | quote }}
+  {{- end }}
+  MOODLE_DATABASE_NAME: {{ .Values.database.name | quote }}
+  MOODLE_DATABASE_USER: {{ .Values.database.user | quote }}
+  MOODLE_DATABASE_PREFIX: {{ .Values.database.tablePrefix | quote }}
+  MOODLE_DATABASE_PASSWORD_FILE: /secrets/db-password
+  {{- if ne .Values.cache.mode "none" }}
+  MOODLE_REDIS_HOST: {{ ternary .Values.cache.external.host (printf "%s-cache" $full) (eq .Values.cache.mode "external") | quote }}
+  MOODLE_REDIS_PORT: {{ ternary .Values.cache.external.port 6379 (eq .Values.cache.mode "external") | int | quote }}
+  {{- if include "moodle.cacheSecret" . }}
+  MOODLE_REDIS_PASSWORD_FILE: /secrets/cache-password
+  {{- end }}
+  {{- end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-config
+  labels: {{- $l | nindent 4 }}
+data:
+  site.json: |
+    {{- include "moodle.site" . | nindent 4 }}
+  plugins.json: |
+    {{- .Values.plugins.list | toPrettyJson | nindent 4 }}
+  php.ini: |
+    memory_limit = {{ .Values.php.memoryLimit }}
+    post_max_size = {{ .Values.php.uploadMaxSize }}
+    upload_max_filesize = {{ .Values.php.uploadMaxSize }}
+    {{- with .Values.php.extraIni }}
+    {{- . | nindent 4 }}
+    {{- end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-scripts
+  labels: {{- $l | nindent 4 }}
+data: {{- (.Files.Glob "files/scripts/*.php").AsConfig | nindent 2 }}

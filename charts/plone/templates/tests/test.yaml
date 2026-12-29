@@ -1,0 +1,24 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ include "common.names.fullname" . }}-test
+  labels: {{- include "plone.pod.labels" (dict "context" $ "component" "test") | nindent 4 }}
+  annotations:
+    helm.sh/hook: test
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  restartPolicy: Never
+  {{- include "plone.pod.common" (dict "context" $) | nindent 2 }}
+  containers:
+    - name: test
+      {{- include "plone.container.common" . | nindent 6 }}
+      command: [{{ include "plone.python" . }}, /scripts/test.py]
+      env:
+        {{- include "plone.env" . | nindent 8 }}
+        - {name: TEST_HOST, value: {{ include "common.names.fullname" . }}}
+        - {name: TEST_PORT, value: {{ .Values.service.port | quote }}}
+      resources:
+        requests: {cpu: 50m, memory: 128Mi}
+        limits: {memory: 512Mi}
+      volumeMounts: {{- include "plone.mounts" . | nindent 8 }}
+  volumes: {{- include "plone.volumes" . | nindent 4 }}

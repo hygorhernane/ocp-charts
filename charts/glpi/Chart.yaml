@@ -1,0 +1,30 @@
+apiVersion: v2
+name: glpi
+description: GLPI (service desk and IT inventory) for OpenShift (works on any Kubernetes). Installs and upgrades itself, runs under restricted-v2, with MariaDB and Valkey included or your own.
+type: application
+version: 0.1.0
+appVersion: "12.0.3"
+kubeVersion: ">=1.31.0-0"
+home: https://github.com/hygorhernane/ocp-charts/tree/main/charts/glpi
+icon: https://raw.githubusercontent.com/hygorhernane/ocp-charts/main/charts/glpi/icon.svg
+sources:
+  - https://github.com/hygorhernane/ocp-charts/tree/main/charts/glpi
+  - https://github.com/hygorhernane/ocp-images/tree/main/apps/glpi-fpm
+  - https://github.com/glpi-project/glpi
+maintainers:
+  - name: Hygor Hernane
+    url: https://github.com/hygorhernane
+keywords: [glpi, itsm, helpdesk, inventory, cmdb, php, openshift]
+dependencies:
+  - name: common
+    version: 0.1.x
+    repository: file://../common
+annotations:
+  charts.openshift.io/name: GLPI
+  charts.openshift.io/provider: Hygor Hernane
+  charts.openshift.io/supportURL: https://github.com/hygorhernane/ocp-charts/issues
+  artifacthub.io/license: Apache-2.0
+  artifacthub.io/containsSecurityUpdates: "false"
+  artifacthub.io/changes: |
+    - kind: added
+      description: First version

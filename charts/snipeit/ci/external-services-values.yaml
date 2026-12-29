@@ -1,0 +1,14 @@
+# Tested profile: your own database server.
+size: small
+exposure:
+  host: snipeit.example.com
+database:
+  mode: external
+  type: mariadb
+  external:
+    host: db.example.com
+    existingSecret: snipeit-external
+snipeit:
+  admin:
+    email: admin@example.com
+    existingSecret: snipeit-external

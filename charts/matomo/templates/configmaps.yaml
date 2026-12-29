@@ -1,0 +1,41 @@
+{{- $full := include "common.names.fullname" . -}}
+{{- $l := include "common.labels.selector" (dict "context" $) -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-env
+  labels: {{- $l | nindent 4 }}
+data:
+  CHART_URL: {{ include "matomo.url" . | quote }}
+  CHART_DB_HOST: {{ ternary .Values.database.external.host (printf "%s-db" $full) (eq .Values.database.mode "external") | quote }}
+  CHART_DB_PORT: {{ include "matomo.dbPort" . | quote }}
+  CHART_DB_TYPE: {{ .Values.database.type | quote }}
+  CHART_DB_NAME: {{ .Values.database.name | quote }}
+  CHART_DB_USER: {{ .Values.database.user | quote }}
+  CHART_SERVICE: http://{{ $full }}:{{ .Values.service.port }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-config
+  labels: {{- $l | nindent 4 }}
+data:
+  site.json: |
+    {{- include "matomo.site" . | nindent 4 }}
+  php.ini: |
+    auto_prepend_file = /scripts/prepend.php
+    memory_limit = {{ .Values.php.memoryLimit }}
+    post_max_size = {{ .Values.php.uploadMaxSize }}
+    upload_max_filesize = {{ .Values.php.uploadMaxSize }}
+    date.timezone = {{ .Values.matomo.timezone | quote }}
+    session.cookie_secure = {{ ternary 1 0 (hasPrefix "https://" (include "matomo.url" .)) }}
+    {{- with .Values.php.extraIni }}
+    {{- . | nindent 4 }}
+    {{- end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-scripts
+  labels: {{- $l | nindent 4 }}
+data: {{- (.Files.Glob "files/scripts/*.php").AsConfig | nindent 2 }}

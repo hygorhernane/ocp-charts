@@ -10,6 +10,7 @@ spec:
   policyTypes: [Ingress]
   ingress:
     - ports:
-        - port: http
+        # A number, not the port name: with a name, OpenShift 5.0's network let other ports of the pod through.
+        - port: {{ .Values.containerPort }}
           protocol: TCP
 {{- end }}

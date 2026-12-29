@@ -1,0 +1,53 @@
+{{- if .Values.collaboration.enabled }}
+{{- $name := printf "%s-collaboration" (include "common.names.fullname" .) -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "collaboration") | nindent 4 }}
+spec:
+  replicas: 1   # everyone who writes in a document must meet in the same process
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "collaboration") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "common.labels.selector" (dict "context" $ "component" "collaboration") | nindent 8 }}
+    spec:
+      serviceAccountName: {{ include "common.names.serviceAccount" . }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- include "common.images.pullSecrets" . | nindent 6 }}
+      {{- include "common.security.pod" . | nindent 6 }}
+      containers:
+        - name: hocuspocus
+          image: {{ include "common.images.image" (dict "image" .Values.collaboration.image "context" $) }}
+          imagePullPolicy: {{ .Values.collaboration.image.pullPolicy }}
+          {{- include "common.security.container" . | nindent 10 }}
+          env:
+            - name: SECRET
+              valueFrom: {secretKeyRef: {name: {{ include "openproject.appSecret" . }}, key: collaboration-secret}}
+            - {name: OPENPROJECT_URL, value: "http://{{ include "common.names.fullname" . }}:{{ .Values.service.port }}"}
+            - {name: OPENPROJECT_HTTPS, value: {{ hasPrefix "https://" (include "openproject.url" .) | quote }}}
+          ports: [{name: websocket, containerPort: 1234}]
+          readinessProbe: {httpGet: {path: /, port: websocket}, periodSeconds: 5}
+          livenessProbe: {httpGet: {path: /, port: websocket}, periodSeconds: 20, timeoutSeconds: 5, failureThreshold: 6}
+          {{- include "common.resources" (dict "resources" .Values.collaboration.resources) | nindent 10 }}
+          volumeMounts: [{name: tmp, mountPath: /tmp}]
+      volumes: [{name: tmp, emptyDir: {}}]
+      {{- with .Values.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "collaboration") | nindent 4 }}
+spec:
+  ports: [{name: websocket, port: 1234, targetPort: websocket}]
+  selector: {{- include "common.labels.selector" (dict "context" $ "component" "collaboration") | nindent 4 }}
+{{- end }}

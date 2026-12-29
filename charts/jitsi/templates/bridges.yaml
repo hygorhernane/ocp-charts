@@ -1,0 +1,84 @@
+{{- $full := include "common.names.fullname" . -}}
+{{- $heap := get (dict "small" 1024 "medium" 2048 "large" 4096) .Values.size -}}
+{{- $m := .Values.bridge.media -}}
+{{- range $i := until (int (include "jitsi.bridges" .)) }}
+{{- $name := printf "%s-bridge-%d" $full $i }}
+{{- $port := add (int $m.port) $i }}
+{{- $bridge := dict "jitsi-bridge" ($i | toString) }}
+---
+# Bridge {{ $i }}: its own Deployment, UDP port and Services, because a browser must reach exactly this bridge.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "bridge") | nindent 4 }}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {{- merge (deepCopy $bridge) (include "common.labels.selector" (dict "context" $ "component" "bridge") | fromYaml) | toYaml | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- merge (deepCopy $bridge) (include "common.labels.selector" (dict "context" $ "component" "bridge") | fromYaml) | toYaml | nindent 8 }}
+    spec:
+      {{- include "jitsi.pod" (dict "context" $ "component" "bridge") | nindent 6 }}
+      containers:
+        - name: jvb
+          {{- include "jitsi.container" (dict "context" $ "image" $.Values.bridge.image) | nindent 10 }}
+          env:
+            - {name: JITSI_PROSODY_HOST, value: {{ $full }}-xmpp}
+            - {name: JITSI_PUBLIC_HOST, value: {{ get (urlParse (include "jitsi.url" $)) "host" | quote }}}
+            - {name: JVB_WS_SERVER_ID, value: bridge-{{ $i }}}
+            - {name: JVB_PORT, value: {{ $port | quote }}}
+            - {name: JVB_ADVERTISE_IPS, value: {{ join "," $m.publicIPs | quote }}}
+            - {name: VIDEOBRIDGE_MAX_MEMORY, value: {{ $heap }}m}
+            - name: JVB_AUTH_PASSWORD
+              valueFrom: {secretKeyRef: {name: {{ include "jitsi.secret" $ }}, key: jvb-password}}
+            {{- with $.Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          ports: [{name: http, containerPort: 8080}, {name: websocket, containerPort: 9090}, {name: media, containerPort: {{ $port }}, protocol: UDP}]
+          startupProbe: {httpGet: {path: /about/health, port: http}, periodSeconds: 3, timeoutSeconds: 5, failureThreshold: 60}
+          readinessProbe: {httpGet: {path: /about/health, port: http}, periodSeconds: 10, timeoutSeconds: 5}
+          livenessProbe: {httpGet: {path: /about/health, port: http}, periodSeconds: 20, timeoutSeconds: 10, failureThreshold: 6}
+          {{- if $.Values.bridge.resources }}
+          {{- include "common.resources" (dict "resources" $.Values.bridge.resources) | nindent 10 }}
+          {{- else }}
+          resources:
+            requests: {cpu: 200m, memory: {{ div $heap 2 }}Mi}
+            limits: {memory: {{ add $heap 768 }}Mi}
+          {{- end }}
+          volumeMounts: [{name: tmp, mountPath: /tmp}]
+      volumes: [{name: tmp, emptyDir: {}}]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "bridge") | nindent 4 }}
+spec:
+  # nginx looks this name up when it starts, also when the bridge is not there yet
+  ports: [{name: http, port: 8080, targetPort: http}, {name: websocket, port: 9090, targetPort: websocket}]
+  selector: {{- merge (deepCopy $bridge) (include "common.labels.selector" (dict "context" $ "component" "bridge") | fromYaml) | toYaml | nindent 4 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}-media
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "bridge") | nindent 4 }}
+  {{- with $m.annotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ ternary "NodePort" "LoadBalancer" (eq $m.type "nodePort") }}
+  externalTrafficPolicy: Cluster   # every node takes the packets, whichever one runs the bridge
+  ports:
+    - name: media
+      protocol: UDP
+      port: {{ $port }}
+      targetPort: media
+      {{- if eq $m.type "nodePort" }}
+      nodePort: {{ $port }}
+      {{- end }}
+  selector: {{- merge (deepCopy $bridge) (include "common.labels.selector" (dict "context" $ "component" "bridge") | fromYaml) | toYaml | nindent 4 }}
+{{- end }}

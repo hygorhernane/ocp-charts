@@ -1,0 +1,9 @@
+# Tested profile: two pods of the website and of the backend. No shared volume is needed.
+size: medium
+ha:
+  enabled: true
+exposure:
+  host: portal.example.com
+plone:
+  admin:
+    email: admin@example.com

@@ -1,0 +1,29 @@
+{{- if .Values.worker.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "common.names.fullname" . }}-worker
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "worker") | nindent 4 }}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "worker") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "ckan.pod.labels" (dict "context" $ "component" "worker") | nindent 8 }}
+      annotations: {{- include "ckan.pod.annotations" . | nindent 8 }}
+    spec:
+      {{- include "ckan.pod.common" . | nindent 6 }}
+      terminationGracePeriodSeconds: 120   # a running job may finish
+      initContainers:
+        {{- include "ckan.initWait" . | nindent 8 }}
+      containers:
+        - name: worker
+          {{- include "ckan.container.common" . | nindent 10 }}
+          command: [{{ include "ckan.python" . }}, /scripts/run.py, ckan, jobs, worker]
+          env: {{- include "ckan.env" . | nindent 12 }}
+          {{- include "common.resources" (dict "resources" .Values.worker.resources) | nindent 10 }}
+          volumeMounts: {{- include "ckan.mounts" . | nindent 12 }}
+      volumes: {{- include "ckan.volumes" . | nindent 8 }}
+{{- end }}

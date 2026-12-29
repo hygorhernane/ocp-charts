@@ -1,0 +1,13 @@
+# Tested profile: two web replicas with shared data. Set your own storage class with ReadWriteMany.
+size: medium
+ha:
+  enabled: true
+exposure:
+  host: ckan.example.com
+persistence:
+  data:
+    accessMode: ReadWriteMany
+    size: 50Gi
+ckan:
+  admin:
+    email: admin@example.com

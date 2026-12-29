@@ -1,0 +1,186 @@
+## Option names follow CONVENTIONS.md at the repository root.
+
+global:
+  imageRegistry: ""        # replaces the registry of every image below
+  imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+commonLabels: {}
+
+## Moodle code and PHP-FPM. Tags 5.3.x and 4.5.x (LTS) are supported by the same chart.
+image:
+  registry: quay.io
+  repository: hygorhernane/moodle-fpm
+  tag: ""                  # defaults to appVersion
+  digest: ""               # pin in production; wins over tag. With a digest, keep tag set to the real version.
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+## small | medium | large: PHP resources and number of PHP workers. Explicit resources win.
+size: small
+resources: {}              # the PHP container
+
+replicaCount: 1
+ha:
+  enabled: false           # 2+ replicas, PodDisruptionBudget, topology spread; needs ReadWriteMany data
+autoscaling:
+  enabled: false           # needs ReadWriteMany data
+  minReplicas: 2
+  maxReplicas: 6
+  targetCPUUtilizationPercentage: 75
+
+moodle:
+  ## Public address. Empty: built from exposure.host and exposure.tls.
+  url: ""
+  ## Used once, on the first install.
+  site:
+    fullName: Moodle
+    shortName: moodle
+    language: en
+    admin:
+      username: admin
+      email: admin@example.com
+      existingSecret: ""   # key admin-password; empty: the chart generates one
+  ## Moodle settings applied after every install, upgrade or change of this list.
+  ## Core settings by name, plugin settings as plugin/name, for example:
+  ##   timezone: America/Sao_Paulo
+  ##   auth_oidc/opname: Company login
+  settings: {}
+  ## Language packs to install, for example [pt_br, nl].
+  languages: []
+  smtp:
+    enabled: false
+    host: ""
+    port: 587
+    security: tls          # tls (STARTTLS) | ssl | none
+    username: ""
+    existingSecret: ""     # key smtp-password
+    noReplyAddress: ""
+
+## Plugins: component, https url and sha256 (print an entry with `moodle-plugins lookup`).
+plugins:
+  ## image: they are already in your own image (production). startup: downloaded when each pod starts (labs).
+  mode: image
+  list: []
+
+## How nginx gets Moodle's code. auto: an image volume where the cluster supports it (OpenShift 4.20+,
+## Kubernetes 1.35+), a copy made at pod start elsewhere. plugins.mode=startup always copies.
+codeVolume:
+  type: auto               # auto | image | copy
+
+php:
+  uploadMaxSize: 256M
+  memoryLimit: 512M
+  maxChildren: 0           # PHP workers per pod; 0: from size (10, 20, 40)
+  extraIni: ""             # extra php.ini lines
+
+nginx:
+  image:
+    registry: quay.io
+    repository: hygorhernane/nginx
+    tag: "1.26"
+    digest: ""
+    pullPolicy: IfNotPresent
+  resources:
+    requests: {cpu: 20m, memory: 32Mi}
+    limits: {memory: 128Mi}
+
+## Moodle's scheduled tasks, in their own pod.
+cron:
+  enabled: true
+  intervalSeconds: 60
+  resources:
+    requests: {cpu: 50m, memory: 128Mi}
+    limits: {memory: 1Gi}
+
+## Install and upgrade Job.
+setup:
+  backoffLimit: 3
+  timeoutSeconds: 3600
+  resources:
+    requests: {cpu: 250m, memory: 256Mi}
+    limits: {memory: 1Gi}
+
+database:
+  mode: bundled            # bundled (one PostgreSQL pod) | external
+  type: postgresql         # postgresql | mariadb | mysql (the last two only with mode external)
+  name: moodle
+  user: moodle
+  tablePrefix: mdl_
+  external:
+    host: ""
+    port: ""               # empty: the engine's default
+    existingSecret: ""     # key db-password
+  image:
+    registry: registry.access.redhat.com
+    repository: hi/postgresql
+    tag: "18"
+    digest: ""
+    pullPolicy: IfNotPresent
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {memory: 1Gi}
+
+## Sessions in Valkey/Redis. none: sessions stay in Moodle's data folder.
+cache:
+  mode: bundled            # bundled (one Valkey pod) | external | none
+  external:
+    host: ""
+    port: 6379
+    existingSecret: ""     # key cache-password; empty: no password
+  image:
+    registry: quay.io
+    repository: hygorhernane/valkey
+    tag: "9.2.2"
+    digest: ""
+    pullPolicy: IfNotPresent
+  maxMemory: 128mb
+  resources:
+    requests: {cpu: 20m, memory: 64Mi}
+    limits: {memory: 256Mi}
+
+persistence:
+  data:                    # uploaded files
+    existingClaim: ""
+    storageClass: ""       # empty: the cluster default
+    accessMode: ReadWriteOnce   # ReadWriteMany for ha.enabled, autoscaling or more than one replica
+    size: 10Gi
+  database:
+    storageClass: ""
+    accessMode: ReadWriteOnce
+    size: 10Gi
+
+## Leave UIDs empty on OpenShift. On plain Kubernetes set fsGroup, for example 65532.
+podSecurityContext: {}
+containerSecurityContext:
+  readOnlyRootFilesystem: true
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+service:
+  type: ClusterIP
+  port: 8080
+
+## auto = Route on OpenShift, Ingress elsewhere. Also: route, ingress, none.
+exposure:
+  type: auto
+  host: ""                 # required unless type is none or moodle.url is set
+  annotations: {}
+  tls:
+    enabled: true
+    termination: edge
+  ingress:
+    className: ""
+    tlsSecretName: ""
+
+networkPolicy:
+  enabled: true            # only the web port is reachable; database and cache only from Moodle's pods
+
+extraEnv: []               # added to every Moodle container
+nodeSelector: {}
+tolerations: []
+affinity: {}

@@ -1,0 +1,32 @@
+{{- if .Values.cron.pack.enabled }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "common.names.fullname" . | trunc 46 | trimSuffix "-" }}-pack
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "cron") | nindent 4 }}
+spec:
+  schedule: {{ .Values.cron.pack.schedule | quote }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      template:
+        metadata:
+          labels: {{- include "plone.pod.labels" (dict "context" $ "component" "cron") | nindent 12 }}
+        spec:
+          restartPolicy: Never
+          {{- include "plone.pod.common" (dict "context" $) | nindent 10 }}
+          containers:
+            - name: pack
+              {{- include "plone.container.common" . | nindent 14 }}
+              command: [{{ include "plone.python" . }}, /scripts/pack.py]
+              env:
+                {{- include "plone.env" . | nindent 16 }}
+                - {name: PACK_DAYS, value: {{ .Values.cron.pack.days | quote }}}
+              {{- include "common.resources" (dict "resources" .Values.cron.pack.resources) | nindent 14 }}
+              volumeMounts: {{- include "plone.mounts" . | nindent 16 }}
+          volumes: {{- include "plone.volumes" . | nindent 12 }}
+{{- end }}

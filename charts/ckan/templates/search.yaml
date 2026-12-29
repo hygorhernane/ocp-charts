@@ -1,0 +1,94 @@
+{{- if eq .Values.search.mode "bundled" }}
+{{- $name := printf "%s-search" (include "common.names.fullname" .) -}}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $name }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "search") | nindent 4 }}
+spec:
+  replicas: 1
+  serviceName: {{ $name }}
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "search") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "common.labels.selector" (dict "context" $ "component" "search") | nindent 8 }}
+    spec:
+      serviceAccountName: {{ include "common.names.serviceAccount" . }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- include "common.images.pullSecrets" . | nindent 6 }}
+      {{- include "common.security.pod" . | nindent 6 }}
+      terminationGracePeriodSeconds: 60
+      initContainers:
+        - name: schema   # CKAN's image brings the schema its version needs
+          {{- include "ckan.container.common" . | nindent 10 }}
+          command: [cp, /opt/ckan/solr/schema.xml, /schema/schema.xml]
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 64Mi}
+          volumeMounts: [{name: schema, mountPath: /schema}]
+        - name: new-schema   # a changed schema needs a new index; the setup Job fills it again from the database
+          image: {{ include "common.images.image" (dict "image" .Values.search.image "context" $) }}
+          imagePullPolicy: {{ .Values.search.image.pullPolicy }}
+          {{- include "common.security.container" . | nindent 10 }}
+          command:
+            - bash
+            - -euc
+            - |
+              cd /var/solr
+              if [ -d data/ckan ] && [ "$(< /schema/schema.xml)" != "$(cat schema-of-the-index.xml 2>/dev/null)" ]; then
+                echo "the schema changed: starting a new index"; rm -rf data/ckan
+              fi
+              cp /schema/schema.xml schema-of-the-index.xml
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 64Mi}
+          volumeMounts: [{name: data, mountPath: /var/solr}, {name: schema, mountPath: /schema, readOnly: true}]
+      containers:
+        - name: solr
+          image: {{ include "common.images.image" (dict "image" .Values.search.image "context" $) }}
+          imagePullPolicy: {{ .Values.search.image.pullPolicy }}
+          {{- include "common.security.container" . | nindent 10 }}
+          env:
+            - {name: SOLR_CORE, value: ckan}
+            - {name: SOLR_CORE_SCHEMA, value: /schema/schema.xml}
+            - {name: SOLR_HEAP, value: {{ .Values.search.heap | quote }}}
+          ports: [{name: solr, containerPort: 8983}]
+          startupProbe: {httpGet: {path: /solr/ckan/admin/ping, port: solr}, periodSeconds: 3, timeoutSeconds: 5, failureThreshold: 60}
+          readinessProbe: {httpGet: {path: /solr/ckan/admin/ping, port: solr}, periodSeconds: 10, timeoutSeconds: 5}
+          livenessProbe: {httpGet: {path: /solr/ckan/admin/ping, port: solr}, periodSeconds: 30, timeoutSeconds: 20, failureThreshold: 6}
+          {{- include "common.resources" (dict "resources" .Values.search.resources) | nindent 10 }}
+          volumeMounts:
+            - {name: data, mountPath: /var/solr}
+            - {name: schema, mountPath: /schema, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - {name: schema, emptyDir: {}}
+        - {name: tmp, emptyDir: {}}
+      {{- with .Values.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        labels: {{- include "common.labels.selector" (dict "context" $ "component" "search") | nindent 10 }}
+      spec:
+        accessModes: [{{ .Values.persistence.search.accessMode }}]
+        {{- with .Values.persistence.search.storageClass }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources: {requests: {storage: {{ .Values.persistence.search.size }}}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "search") | nindent 4 }}
+spec:
+  ports: [{name: solr, port: 8983, targetPort: solr}]
+  selector: {{- include "common.labels.selector" (dict "context" $ "component" "search") | nindent 4 }}
+{{- end }}

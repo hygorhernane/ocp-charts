@@ -1,0 +1,46 @@
+{{- $full := include "common.names.fullname" . -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $full }}-focus
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "focus") | nindent 4 }}
+spec:
+  replicas: 1   # it leads the meetings from its memory
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "focus") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "common.labels.selector" (dict "context" $ "component" "focus") | nindent 8 }}
+    spec:
+      {{- include "jitsi.pod" (dict "context" $ "component" "focus") | nindent 6 }}
+      containers:
+        - name: jicofo
+          {{- include "jitsi.container" (dict "context" $ "image" .Values.focus.image) | nindent 10 }}
+          env:
+            - {name: JITSI_PROSODY_HOST, value: {{ $full }}-xmpp}
+            - {name: JICOFO_MAX_MEMORY, value: {{ .Values.focus.maxHeapMB }}m}
+            - name: JICOFO_AUTH_PASSWORD
+              valueFrom: {secretKeyRef: {name: {{ include "jitsi.secret" . }}, key: jicofo-password}}
+            {{- if .Values.jitsi.login.enabled }}
+            - {name: JAVA_OPTS_APPEND, value: "-Djicofo.authentication.enabled=true -Djicofo.authentication.type=XMPP -Djicofo.authentication.login-url=meet.jitsi"}
+            {{- end }}
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          ports: [{name: http, containerPort: 8888}]
+          startupProbe: {httpGet: {path: /about/health, port: http}, periodSeconds: 3, timeoutSeconds: 5, failureThreshold: 60}
+          readinessProbe: {httpGet: {path: /about/health, port: http}, periodSeconds: 10, timeoutSeconds: 5}
+          livenessProbe: {httpGet: {path: /about/health, port: http}, periodSeconds: 20, timeoutSeconds: 10, failureThreshold: 6}
+          {{- include "common.resources" (dict "resources" .Values.focus.resources) | nindent 10 }}
+          volumeMounts: [{name: tmp, mountPath: /tmp}]
+      volumes: [{name: tmp, emptyDir: {}}]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}-focus
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "focus") | nindent 4 }}
+spec:
+  ports: [{name: http, port: 8888, targetPort: http}]
+  selector: {{- include "common.labels.selector" (dict "context" $ "component" "focus") | nindent 4 }}

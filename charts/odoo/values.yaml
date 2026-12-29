@@ -1,0 +1,145 @@
+## Option names follow CONVENTIONS.md at the repository root.
+
+global:
+  imageRegistry: ""        # replaces the registry of every image below
+  imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+commonLabels: {}
+
+image:
+  registry: quay.io
+  repository: hygorhernane/odoo
+  tag: ""                  # defaults to appVersion
+  digest: ""               # pin in production; wins over tag
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+## small | medium | large: resources and number of web workers per pod (3, 6, 12). Explicit values win.
+size: small
+resources: {}              # the web container
+workers: 0                 # 0: from size
+
+replicaCount: 1
+ha:
+  enabled: false           # 2+ replicas, PodDisruptionBudget, topology spread; needs ReadWriteMany data
+autoscaling:
+  enabled: false           # needs ReadWriteMany data
+  minReplicas: 2
+  maxReplicas: 6
+  targetCPUUtilizationPercentage: 75
+
+odoo:
+  ## Public address. Empty: built from exposure.host and exposure.tls.
+  url: ""
+  ## Used once, on the first install.
+  admin:
+    username: admin
+    existingSecret: ""     # key admin-password; empty: the chart generates one
+  language: en_US          # for example pt_BR
+  country: ""              # two letters, for example BR; sets the company's country and currency
+  timezone: UTC            # of the admin user
+  ## Modules to install, for example [crm, sale_management, website]. Modules added later are installed by the
+  ## next helm upgrade; a module removed from the list stays installed (remove it in Odoo).
+  modules: []
+  ## System parameters (Settings > Technical > System Parameters) applied after every install, update or change here.
+  parameters: {}
+  smtp:
+    enabled: false
+    host: ""
+    port: 587
+    security: starttls     # starttls | ssl | none
+    verifyCertificate: true
+    username: ""
+    existingSecret: ""     # key smtp-password
+    fromAddress: ""
+  config: {}               # options for odoo.conf, for example {limit_time_real: 1200}; yours win over the chart's
+
+## Your own add-ons: build them into your image (FROM ours, COPY to /mnt/extra-addons) and list their folders.
+addons:
+  paths: []                # for example [/mnt/extra-addons]
+
+## The setup Job installs Odoo and updates its modules when the image brings newer ones.
+setup:
+  updateModules: outdated  # outdated: modules with a newer version | all: every module, whenever the image changes
+  backoffLimit: 3
+  timeoutSeconds: 7200
+  resources:
+    requests: {cpu: 250m, memory: 512Mi}
+    limits: {memory: 2Gi}
+
+## Odoo's scheduled actions (mail queue, reminders, ...), in their own pod.
+cron:
+  enabled: true
+  threads: 2
+  timeLimitSeconds: 1800   # longest time one action may run
+  resources:
+    requests: {cpu: 50m, memory: 256Mi}
+    limits: {memory: 2Gi}
+
+database:
+  mode: bundled            # bundled (one PostgreSQL pod) | external
+  type: postgresql
+  name: odoo
+  user: odoo               # Odoo refuses to run as the user postgres
+  external:
+    host: ""
+    port: 5432
+    sslMode: prefer        # disable | allow | prefer | require
+    existingSecret: ""     # key db-password
+  image:
+    registry: registry.access.redhat.com
+    repository: hi/postgresql
+    tag: "18"
+    digest: ""
+    pullPolicy: IfNotPresent
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {memory: 1Gi}
+
+persistence:
+  data:                    # attachments and sessions
+    existingClaim: ""
+    storageClass: ""       # empty: the cluster default
+    accessMode: ReadWriteOnce   # ReadWriteMany for ha.enabled, autoscaling or more than one replica
+    size: 10Gi
+  database:
+    storageClass: ""
+    accessMode: ReadWriteOnce
+    size: 10Gi
+
+## Leave UIDs empty on OpenShift. On plain Kubernetes set fsGroup, for example 65532.
+podSecurityContext: {}
+containerSecurityContext:
+  readOnlyRootFilesystem: true
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+service:
+  type: ClusterIP
+  port: 8069
+  websocketPort: 8072
+
+## auto = Route on OpenShift, Ingress elsewhere. Also: route, ingress, none.
+exposure:
+  type: auto
+  host: ""                 # required unless type is none or odoo.url is set
+  annotations: {}
+  tls:
+    enabled: true
+    termination: edge
+  ingress:
+    className: ""
+    tlsSecretName: ""
+
+networkPolicy:
+  enabled: true            # only the web ports are reachable; the database only from Odoo's pods
+
+extraEnv: []               # added to every Odoo container
+nodeSelector: {}
+tolerations: []
+affinity: {}

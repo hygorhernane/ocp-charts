@@ -1,0 +1,16 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "common.names.fullname" . }}-web
+  labels: {{- include "common.labels.selector" (dict "context" $) | nindent 4 }}
+data:
+  fpm.conf: |
+    {{- $n := include "glpi.php.maxChildren" . | int }}
+    [www]
+    listen = 127.0.0.1:9000   ; only nginx, in the same pod, may talk to PHP
+    pm.max_children = {{ $n }}
+    pm.start_servers = {{ max 1 (div $n 5) }}
+    pm.min_spare_servers = {{ max 1 (div $n 5) }}
+    pm.max_spare_servers = {{ max 2 (div $n 2) }}
+  nginx-site.conf: |
+    {{- .Files.Get "files/nginx-site.conf" | replace "@UPLOAD@" (lower .Values.php.uploadMaxSize) | nindent 4 }}

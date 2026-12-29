@@ -1,0 +1,28 @@
+{{- $full := include "common.names.fullname" . -}}
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ $full }}-test
+  labels: {{- include "common.labels.selector" (dict "context" $ "component" "test") | nindent 4 }}
+  annotations:
+    helm.sh/hook: test
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  restartPolicy: Never
+  {{- include "jitsi.pod" (dict "context" $ "component" "test") | nindent 2 }}
+  containers:
+    - name: test
+      {{- include "jitsi.container" (dict "context" $ "image" .Values.image) | nindent 6 }}
+      command: [bash, /chart/test.sh]
+      env:
+        - {name: FULL, value: {{ $full }}}
+        - {name: WEB, value: "http://{{ $full }}:{{ .Values.service.port }}"}
+        - {name: FOCUS, value: "http://{{ $full }}-focus:8888"}
+        - {name: BRIDGES, value: {{ include "jitsi.bridges" . | quote }}}
+      resources:
+        requests: {cpu: 20m, memory: 32Mi}
+        limits: {memory: 128Mi}
+      volumeMounts: [{name: tmp, mountPath: /tmp}, {name: config, mountPath: /chart, readOnly: true}]
+  volumes:
+    - {name: tmp, emptyDir: {}}
+    - {name: config, configMap: {name: {{ $full }}}}

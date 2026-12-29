@@ -1,0 +1,18 @@
+# Tested profile: your own database and Redis/Valkey.
+size: small
+exposure:
+  host: glpi.example.com
+database:
+  mode: external
+  type: mariadb
+  external:
+    host: mariadb.example.com
+    existingSecret: glpi-external
+cache:
+  mode: external
+  external:
+    host: valkey.example.com
+    existingSecret: glpi-external
+glpi:
+  admin:
+    existingSecret: glpi-external

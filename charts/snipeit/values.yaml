@@ -1,0 +1,168 @@
+## Option names follow CONVENTIONS.md at the repository root.
+
+global:
+  imageRegistry: ""        # replaces the registry of every image below
+  imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+commonLabels: {}
+
+## Snipe-IT code and PHP-FPM.
+image:
+  registry: quay.io
+  repository: hygorhernane/snipeit-fpm
+  tag: ""                  # defaults to appVersion
+  digest: ""               # pin in production; wins over tag. With a digest, keep tag set to the real version.
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+## small | medium | large: PHP resources and number of PHP workers. Explicit resources win.
+size: small
+resources: {}              # the PHP container
+
+replicaCount: 1
+ha:
+  enabled: false           # 2+ replicas, PodDisruptionBudget, topology spread; needs ReadWriteMany data
+autoscaling:
+  enabled: false           # needs ReadWriteMany data
+  minReplicas: 2
+  maxReplicas: 6
+  targetCPUUtilizationPercentage: 75
+
+snipeit:
+  ## Public address. Empty: built from exposure.host and exposure.tls. Snipe-IT writes every link with it.
+  url: ""
+  ## Secret with the key app-key ("base64:" and 32 random bytes in base64). It encrypts stored data: never change or lose it.
+  ## Empty: the chart generates one.
+  existingSecret: ""
+  ## Used once, on the first install.
+  siteName: Snipe-IT Asset Management
+  language: en-US          # for example pt-BR
+  currency: USD
+  admin:
+    username: admin
+    firstName: Admin
+    lastName: User
+    email: ""              # required; also gets the alerts
+    existingSecret: ""     # key admin-password (10 characters or more); empty: the chart generates one
+  timezone: UTC
+  ## Settings of the administration pages (columns of the table settings), applied after every install, update or change
+  ## of this list. For example:
+  ##   auto_increment_assets: 1
+  ##   auto_increment_prefix: PAT-
+  settings: {}
+  ## Mail server.
+  smtp:
+    enabled: false
+    host: ""
+    port: 587
+    security: starttls     # starttls | ssl | none
+    username: ""
+    existingSecret: ""     # key smtp-password
+    fromAddress: ""        # empty: the address of the administrator
+  ## Proxies in front of the router or ingress (addresses or networks), so that Snipe-IT sees the visitor's address.
+  trustedProxies: []
+
+## How nginx gets Snipe-IT's code. auto: an image volume where the cluster supports it (OpenShift 4.20+,
+## Kubernetes 1.35+), a copy made at pod start elsewhere.
+codeVolume:
+  type: auto               # auto | image | copy
+
+php:
+  uploadMaxSize: 64M
+  memoryLimit: 256M
+  maxChildren: 0           # PHP workers per pod; 0: from size (10, 20, 40)
+  extraIni: ""             # extra php.ini lines
+
+nginx:
+  image:
+    registry: quay.io
+    repository: hygorhernane/nginx
+    tag: "1.26"
+    digest: ""
+    pullPolicy: IfNotPresent
+  resources:
+    requests: {cpu: 20m, memory: 32Mi}
+    limits: {memory: 128Mi}
+
+## Install and update Job.
+setup:
+  backoffLimit: 3
+  timeoutSeconds: 3600
+  resources:
+    requests: {cpu: 250m, memory: 256Mi}
+    limits: {memory: 1Gi}
+
+## Scheduled tasks: alerts, checks for due returns and audits, clean-up.
+cron:
+  enabled: true
+  intervalSeconds: 60
+  resources:
+    requests: {cpu: 50m, memory: 128Mi}
+    limits: {memory: 1Gi}
+
+database:
+  mode: bundled            # bundled (one MariaDB pod) | external
+  type: mariadb            # mariadb | mysql: the kind of your own server
+  name: snipeit
+  user: snipeit
+  external:
+    host: ""
+    port: 0                # 0: 3306
+    existingSecret: ""     # key db-password
+  image:
+    registry: registry.access.redhat.com
+    repository: hi/mariadb
+    tag: "11.8"
+    digest: ""
+    pullPolicy: IfNotPresent
+  bufferPoolSize: 256M     # memory for data pages; keep it under half of the memory limit
+  resources:
+    requests: {cpu: 100m, memory: 384Mi}
+    limits: {memory: 1Gi}
+
+persistence:
+  data:                    # uploads, private files, API keys, sessions
+    existingClaim: ""
+    storageClass: ""       # empty: the cluster default
+    accessMode: ReadWriteOnce   # ReadWriteMany for ha.enabled, autoscaling or more than one replica
+    size: 10Gi
+  database:
+    storageClass: ""
+    accessMode: ReadWriteOnce
+    size: 10Gi
+
+## Leave UIDs empty on OpenShift. On plain Kubernetes set fsGroup, for example 65532.
+podSecurityContext: {}
+containerSecurityContext:
+  readOnlyRootFilesystem: true
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+service:
+  type: ClusterIP
+  port: 8080
+
+## auto = Route on OpenShift, Ingress elsewhere. Also: route, ingress, none.
+exposure:
+  type: auto
+  host: ""                 # required unless type is none or snipeit.url is set
+  annotations: {}
+  tls:
+    enabled: true
+    termination: edge
+  ingress:
+    className: ""
+    tlsSecretName: ""
+
+networkPolicy:
+  enabled: true            # only the web port is reachable; the database only from Snipe-IT's pods
+
+extraEnv: []               # added to every Snipe-IT container
+nodeSelector: {}
+tolerations: []
+affinity: {}

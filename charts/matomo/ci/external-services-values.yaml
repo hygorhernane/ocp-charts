@@ -1,0 +1,14 @@
+# Tested profile: your own database server.
+size: small
+exposure:
+  host: matomo.example.com
+database:
+  mode: external
+  type: mariadb
+  external:
+    host: db.example.com
+    existingSecret: matomo-external
+matomo:
+  admin:
+    email: admin@example.com
+    existingSecret: matomo-external

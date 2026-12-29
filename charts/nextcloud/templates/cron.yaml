@@ -1,0 +1,40 @@
+{{- if .Values.cron.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "common.names.fullname" . }}-cron
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "cron") | nindent 4 }}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "cron") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "nextcloud.pod.labels" (dict "context" $ "component" "cron") | nindent 8 }}
+      annotations: {{- include "nextcloud.pod.annotations" . | nindent 8 }}
+    spec:
+      {{- include "nextcloud.pod.common" . | nindent 6 }}
+      terminationGracePeriodSeconds: 120   # a running task may finish
+      initContainers:
+        {{- include "nextcloud.initWait" . | nindent 8 }}
+      containers:
+        - name: cron
+          {{- include "nextcloud.container.common" . | nindent 10 }}
+          command: [/usr/local/bin/nextcloud-entrypoint, php, /scripts/cron.php]
+          envFrom:
+            - configMapRef:
+                name: {{ include "common.names.fullname" . }}-env
+          env:
+            - {name: CRON_INTERVAL, value: {{ .Values.cron.intervalSeconds | int | quote }}}
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          livenessProbe:   # no run started or ended for 2 hours
+            exec: {command: [php, -r, "exit(time() - (int) @filemtime('/tmp/cron-alive') > 7200 ? 1 : 0);"]}
+            periodSeconds: 60
+            timeoutSeconds: 10
+          {{- include "common.resources" (dict "resources" .Values.cron.resources) | nindent 10 }}
+          volumeMounts: {{- include "nextcloud.mounts" . | nindent 12 }}
+      volumes: {{- include "nextcloud.volumes" (dict "context" $) | nindent 8 }}
+{{- end }}

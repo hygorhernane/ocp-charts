@@ -1,0 +1,163 @@
+## Option names follow CONVENTIONS.md at the repository root.
+
+global:
+  imageRegistry: ""        # replaces the registry of every image below
+  imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+commonLabels: {}
+
+## The backend: content, users, search and the API.
+image:
+  registry: quay.io
+  repository: hygorhernane/plone
+  tag: ""                  # defaults to appVersion
+  digest: ""               # pin in production; wins over tag
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+## small | medium | large: resources, and requests served at the same time by each backend pod (2, 3, 4). Explicit values win.
+size: small
+resources: {}              # the backend container
+workers: 0                 # 0: from size. More pods help more than more workers
+requestTimeoutSeconds: 120
+
+replicaCount: 1            # pods of the website and of the backend. More than one needs no shared volume
+ha:
+  enabled: false           # 2+ replicas of both, PodDisruptionBudgets, topology spread
+autoscaling:
+  enabled: false           # the website and the backend, each by its own CPU use
+  minReplicas: 2
+  maxReplicas: 6
+  targetCPUUtilizationPercentage: 75
+
+plone:
+  ## Public address. Empty: built from exposure.host and exposure.tls.
+  url: ""
+  ## The first install uses the values up to exampleContent; later they are changed in Plone.
+  admin:
+    username: admin
+    email: ""              # required
+    existingSecret: ""     # key admin-password (8 characters or more); empty: the chart generates one
+  siteTitle: Plone
+  siteDescription: ""
+  language: en             # for example pt-br
+  timezone: UTC            # for example America/Sao_Paulo
+  exampleContent: true     # Plone's welcome page and first folders
+  ## Add-ons to install in the site. They must be in the image: Plone brings plone.app.multilingual and others, for your
+  ## own build an image FROM ours. Taking one out of the list does not remove it from the site.
+  addons: []
+  ## Any record of Plone's configuration registry by its name, for example {plone.enable_self_reg: true}. Always applied.
+  settings: {}
+  maxUploadSizeMB: 100
+  blobCacheSizeMB: 512     # copies of files and images from the database, on the node's disk, per backend pod
+  smtp:
+    enabled: false
+    host: ""
+    port: 587
+    security: starttls     # starttls | ssl | none
+    username: ""
+    existingSecret: ""     # key smtp-password
+    fromAddress: ""        # empty: the address of the administrator
+    fromName: ""           # empty: the title of the site
+
+## The website that people see: Volto, with nginx in front that sends /++api++ and files to the backend.
+frontend:
+  image:                   # your own Volto project (add-ons, theme) goes here
+    registry: quay.io
+    repository: hygorhernane/plone-frontend
+    tag: "19.9.0"
+    digest: ""
+    pullPolicy: IfNotPresent
+  resources: {}            # empty: from size
+  extraEnv: []
+nginx:
+  image:
+    registry: quay.io
+    repository: hygorhernane/nginx
+    tag: "1.26"
+    digest: ""
+    pullPolicy: IfNotPresent
+  resources:
+    requests: {cpu: 20m, memory: 64Mi}
+    limits: {memory: 256Mi}
+
+## The setup Job makes the site, updates it when the image is newer, and applies addons, settings and smtp.
+setup:
+  backoffLimit: 3
+  timeoutSeconds: 7200
+  resources:
+    requests: {cpu: 250m, memory: 512Mi}
+    limits: {memory: 2Gi}
+
+## Plone keeps every old state of the content for "undo". Once a week the states older than some days are removed.
+cron:
+  pack:
+    enabled: true
+    schedule: "30 3 * * 0"
+    days: 7
+    resources:
+      requests: {cpu: 50m, memory: 384Mi}
+      limits: {memory: 2Gi}
+
+## PostgreSQL holds everything: pages, users, files and images. One backup has it all.
+database:
+  mode: bundled            # bundled (one PostgreSQL pod) | external
+  type: postgresql
+  name: plone
+  user: plone
+  external:
+    host: ""
+    port: 5432
+    sslMode: prefer        # disable | allow | prefer | require
+    existingSecret: ""     # key db-password
+  image:
+    registry: registry.access.redhat.com
+    repository: hi/postgresql
+    tag: "18"
+    digest: ""
+    pullPolicy: IfNotPresent
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {memory: 1Gi}
+
+persistence:
+  database:
+    storageClass: ""       # empty: the cluster default
+    accessMode: ReadWriteOnce
+    size: 20Gi
+
+## Leave UIDs empty on OpenShift. On plain Kubernetes set fsGroup, for example 65532.
+podSecurityContext: {}
+containerSecurityContext:
+  readOnlyRootFilesystem: true
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+service:
+  type: ClusterIP
+  port: 8080
+
+## auto = Route on OpenShift, Ingress elsewhere. Also: route, ingress, none.
+exposure:
+  type: auto
+  host: ""                 # required unless type is none or plone.url is set
+  annotations: {}
+  tls:
+    enabled: true
+    termination: edge
+  ingress:
+    className: ""
+    tlsSecretName: ""
+
+networkPolicy:
+  enabled: true            # only the website can be reached; the backend only from it, the database only from the backend
+
+extraEnv: []               # added to every backend container
+nodeSelector: {}
+tolerations: []
+affinity: {}

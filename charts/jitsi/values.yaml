@@ -1,0 +1,117 @@
+## Jitsi Meet: web pages, XMPP server (Prosody), conference focus (Jicofo) and video bridges.
+## All four images belong to one Jitsi release: change their tags together.
+nameOverride: ""
+fullnameOverride: ""
+imagePullSecrets: []
+
+## The web client (nginx).
+image:
+  registry: quay.io
+  repository: hygorhernane/jitsi-web
+  tag: "11653"
+  digest: ""
+  pullPolicy: IfNotPresent
+
+replicaCount: 1
+## small | medium | large: memory of the video bridges (1, 2, 4 GB for Java). Explicit values win.
+size: small
+## Two or more web pods and two or more bridges. Prosody and Jicofo always run once: Jitsi keeps the meetings in their memory.
+ha:
+  enabled: false
+resources:                 # of the web pods
+  requests: {cpu: 20m, memory: 64Mi}
+  limits: {memory: 256Mi}
+
+jitsi:
+  ## Public address. Empty: built from exposure.host and exposure.tls.
+  url: ""
+  language: en             # for example ptBR; the visitor's own choice wins
+  ## Secret with the keys jicofo-password and jvb-password (inner accounts). Empty: the chart generates them.
+  existingSecret: ""
+  ## false: anybody who has the address can start a meeting.
+  ## true: only the accounts below can start one; guests can join when it runs.
+  login:
+    enabled: false
+    ## Secret with one key per account: the key is the user name, the value is the password.
+    ## Empty: the chart makes one account "admin" (key admin-password of its own Secret).
+    usersSecret: ""
+  maxParticipants: 0       # of one meeting; 0: no limit
+  ## Any other setting of Jitsi's config.js, for example {startWithVideoMuted: true, resolution: 720}. Yours win.
+  config: {}
+
+## Video bridges: they pass on sound and pictures. Browsers must reach them directly over UDP.
+bridge:
+  replicas: 1
+  image:
+    registry: quay.io
+    repository: hygorhernane/jitsi-jvb
+    tag: "11653"
+    digest: ""
+    pullPolicy: IfNotPresent
+  media:
+    type: loadBalancer     # loadBalancer | nodePort
+    ## UDP port of the first bridge; the next ones take port+1, port+2, ... With nodePort it must be a free one
+    ## of the cluster's range (30000-32767).
+    port: 10000
+    ## Required: the addresses to which browsers send sound and pictures (IP of the load balancer or of the nodes).
+    publicIPs: []
+    annotations: {}        # of the Services, for example metallb.io/loadBalancerIPs and metallb.io/allow-shared-ip
+  resources: {}            # empty: from size
+
+xmpp:
+  image:
+    registry: quay.io
+    repository: hygorhernane/jitsi-prosody
+    tag: "11653"
+    digest: ""
+    pullPolicy: IfNotPresent
+  logLevel: info
+  resources:
+    requests: {cpu: 50m, memory: 128Mi}
+    limits: {memory: 512Mi}
+
+focus:
+  image:
+    registry: quay.io
+    repository: hygorhernane/jitsi-jicofo
+    tag: "11653"
+    digest: ""
+    pullPolicy: IfNotPresent
+  maxHeapMB: 512
+  resources:
+    requests: {cpu: 50m, memory: 384Mi}
+    limits: {memory: 1Gi}
+
+## Leave UIDs empty on OpenShift. On plain Kubernetes set fsGroup, for example 65532.
+podSecurityContext: {}
+containerSecurityContext:
+  readOnlyRootFilesystem: true
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+service:
+  type: ClusterIP
+  port: 8080
+
+## auto = Route on OpenShift, Ingress elsewhere. Also: route, ingress, none. Browsers only allow camera and microphone with https.
+exposure:
+  type: auto
+  host: ""                 # required unless type is none or jitsi.url is set
+  annotations: {}
+  tls:
+    enabled: true
+    termination: edge
+  ingress:
+    className: ""
+    tlsSecretName: ""
+
+networkPolicy:
+  enabled: true            # only the web port and the bridges' UDP ports are reachable
+
+extraEnv: []               # added to every Jitsi container
+nodeSelector: {}
+tolerations: []
+affinity: {}

@@ -1,0 +1,30 @@
+apiVersion: v2
+name: ckan
+description: CKAN (open data portal) for OpenShift (works on any Kubernetes). Installs and updates itself, runs under restricted-v2, with PostgreSQL, Solr and Valkey included or your own.
+type: application
+version: 0.1.0
+appVersion: "2.12.2"
+kubeVersion: ">=1.31.0-0"
+home: https://github.com/hygorhernane/ocp-charts/tree/main/charts/ckan
+icon: https://raw.githubusercontent.com/hygorhernane/ocp-charts/main/charts/ckan/icon.svg
+sources:
+  - https://github.com/hygorhernane/ocp-charts/tree/main/charts/ckan
+  - https://github.com/hygorhernane/ocp-images/tree/main/apps/ckan
+  - https://github.com/ckan/ckan
+maintainers:
+  - name: Hygor Hernane
+    url: https://github.com/hygorhernane
+keywords: [ckan, open-data, data-portal, catalog, government, openshift]
+dependencies:
+  - name: common
+    version: 0.1.x
+    repository: file://../common
+annotations:
+  charts.openshift.io/name: CKAN
+  charts.openshift.io/provider: Hygor Hernane
+  charts.openshift.io/supportURL: https://github.com/hygorhernane/ocp-charts/issues
+  artifacthub.io/license: Apache-2.0
+  artifacthub.io/containsSecurityUpdates: "false"
+  artifacthub.io/changes: |
+    - kind: added
+      description: First version

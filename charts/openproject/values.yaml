@@ -1,0 +1,169 @@
+## Option names follow CONVENTIONS.md at the repository root.
+
+global:
+  imageRegistry: ""        # replaces the registry of every image below
+  imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+commonLabels: {}
+
+image:
+  registry: quay.io
+  repository: hygorhernane/openproject
+  tag: ""                  # defaults to appVersion
+  digest: ""               # pin in production; wins over tag
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+## small | medium | large: resources and number of web workers per pod (2, 3, 6). Explicit values win.
+size: small
+resources: {}              # the web container
+workers: 0                 # 0: from size
+
+replicaCount: 1
+ha:
+  enabled: false           # 2+ replicas, PodDisruptionBudget, topology spread; needs ReadWriteMany data
+autoscaling:
+  enabled: false           # needs ReadWriteMany data
+  minReplicas: 2
+  maxReplicas: 6
+  targetCPUUtilizationPercentage: 75
+
+openproject:
+  ## Public address. Empty: built from exposure.host and exposure.tls.
+  url: ""
+  ## Secret with the keys secret-key (sessions, encrypted data) and collaboration-secret. Empty: the chart generates one.
+  existingSecret: ""
+  ## Used once, on the first install. The user is always called admin. Password: 10 characters or more.
+  admin:
+    name: OpenProject Admin
+    email: ""              # required
+    existingSecret: ""     # key admin-password; empty: the chart generates one
+  siteTitle: OpenProject
+  language: en             # for example pt-BR; also of the example projects made by the first install
+  timezone: Etc/UTC        # of new users
+  maxUploadSizeMB: 100
+  smtp:
+    enabled: false
+    host: ""
+    port: 587
+    security: starttls     # starttls | ssl | none
+    verifyCertificate: true
+    username: ""
+    existingSecret: ""     # key smtp-password
+    fromAddress: ""        # empty: the address of the administrator
+  ## Any other setting of OpenProject by its name, for example {self_registration: 0, login_required: true}.
+  ## Yours win over the chart's. A setting given here cannot be changed in the administration pages.
+  settings: {}
+
+## Writing documents together at the same time (Hocuspocus). Browsers reach it at /hocuspocus of the same address.
+collaboration:
+  enabled: true
+  url: ""                  # only when you publish it yourself, for example wss://docs.example.com
+  image:
+    registry: quay.io
+    repository: hygorhernane/openproject-hocuspocus
+    tag: "18.0.3"          # the same version as OpenProject
+    digest: ""
+    pullPolicy: IfNotPresent
+  resources:
+    requests: {cpu: 20m, memory: 96Mi}
+    limits: {memory: 384Mi}
+
+## The setup Job installs OpenProject and updates its database.
+setup:
+  backoffLimit: 3
+  timeoutSeconds: 7200
+  resources:
+    requests: {cpu: 250m, memory: 768Mi}
+    limits: {memory: 2Gi}
+
+## Background jobs (mail, notifications, exports), in their own pod.
+worker:
+  enabled: true
+  resources:
+    requests: {cpu: 100m, memory: 768Mi}
+    limits: {memory: 2Gi}
+
+database:
+  mode: bundled            # bundled (one PostgreSQL pod) | external
+  type: postgresql
+  name: openproject
+  user: openproject
+  external:
+    host: ""
+    port: 5432
+    sslMode: prefer        # disable | allow | prefer | require
+    existingSecret: ""     # key db-password
+  image:
+    registry: registry.access.redhat.com
+    repository: hi/postgresql
+    tag: "18"
+    digest: ""
+    pullPolicy: IfNotPresent
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {memory: 1Gi}
+
+## memcached: settings and pages that every pod shares.
+cache:
+  mode: bundled            # bundled (one memcached pod) | external
+  external:
+    host: ""
+    port: 11211
+  image:
+    registry: quay.io
+    repository: hygorhernane/memcached
+    tag: "1.6"
+    digest: ""
+    pullPolicy: IfNotPresent
+  maxMemoryMB: 128
+  resources:
+    requests: {cpu: 20m, memory: 64Mi}
+    limits: {memory: 256Mi}
+
+persistence:
+  data:                    # attachments
+    existingClaim: ""
+    storageClass: ""       # empty: the cluster default
+    accessMode: ReadWriteOnce   # ReadWriteMany for ha.enabled, autoscaling or more than one replica
+    size: 10Gi
+  database:
+    storageClass: ""
+    accessMode: ReadWriteOnce
+    size: 10Gi
+
+## Leave UIDs empty on OpenShift. On plain Kubernetes set fsGroup, for example 65532.
+podSecurityContext: {}
+containerSecurityContext:
+  readOnlyRootFilesystem: true
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+service:
+  type: ClusterIP
+  port: 8080
+
+## auto = Route on OpenShift, Ingress elsewhere. Also: route, ingress, none.
+exposure:
+  type: auto
+  host: ""                 # required unless type is none or openproject.url is set
+  annotations: {}
+  tls:
+    enabled: true
+    termination: edge
+  ingress:
+    className: ""
+    tlsSecretName: ""
+
+networkPolicy:
+  enabled: true            # only the web port is reachable; database and cache only from OpenProject's pods
+
+extraEnv: []               # added to every OpenProject container
+nodeSelector: {}
+tolerations: []
+affinity: {}

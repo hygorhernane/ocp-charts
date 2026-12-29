@@ -1,0 +1,19 @@
+# Tested profile: your own database and Redis/Valkey.
+size: small
+exposure:
+  host: moodle.example.com
+database:
+  mode: external
+  type: mariadb
+  external:
+    host: mariadb.example.com
+    existingSecret: moodle-external
+cache:
+  mode: external
+  external:
+    host: valkey.example.com
+    existingSecret: moodle-external
+moodle:
+  site:
+    admin:
+      existingSecret: moodle-external

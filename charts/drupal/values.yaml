@@ -1,0 +1,172 @@
+## Option names follow CONVENTIONS.md at the repository root.
+
+global:
+  imageRegistry: ""        # replaces the registry of every image below
+  imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+commonLabels: {}
+
+## Drupal code and PHP-FPM.
+image:
+  registry: quay.io
+  repository: hygorhernane/drupal-fpm
+  tag: ""                  # defaults to appVersion
+  digest: ""               # pin in production; wins over tag. With a digest, keep tag set to the real version.
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+## small | medium | large: PHP resources and number of PHP workers. Explicit resources win.
+size: small
+resources: {}              # the PHP container
+
+replicaCount: 1
+ha:
+  enabled: false           # 2+ replicas, PodDisruptionBudget, topology spread; needs ReadWriteMany data
+autoscaling:
+  enabled: false           # needs ReadWriteMany data
+  minReplicas: 2
+  maxReplicas: 6
+  targetCPUUtilizationPercentage: 75
+
+drupal:
+  ## Public address. Empty: built from exposure.host and exposure.tls.
+  url: ""
+  ## Other host names Drupal may answer to. All others get an error.
+  extraHosts: []
+  ## Used once, on the first install.
+  siteName: Drupal
+  language: en             # for example pt-br; other languages than en download their texts from localize.drupal.org
+  recipe: core/recipes/standard   # what the new site starts with; empty: the install profile below
+  extraRecipes:            # added to it: "Standard" alone has nothing to write pages with
+    - core/recipes/page_content_type
+    - core/recipes/article_content_type
+    - core/recipes/article_tags
+  theme: olivero           # look of the public pages; empty: the one of the recipe (Standard: the administration theme)
+  profile: standard        # standard | minimal | demo_umami, or a profile of your own image; used when recipe is empty
+  admin:
+    username: admin
+    email: ""              # required; also the first sender address of the site
+    existingSecret: ""     # key admin-password; empty: the chart generates one
+  timezone: UTC            # of PHP; the site has its own setting
+  ## Drupal configuration, applied after every install, update or change of this list. For example:
+  ##   system.site: {name: Our city, slogan: Services for everyone}
+  ##   system.date: {timezone: {default: America/Sao_Paulo}}
+  config: {}
+  ## PHP lines for settings.php, for example: $settings['maintenance_theme'] = 'claro';
+  extraSettings: ""
+  ## Mail server.
+  smtp:
+    enabled: false
+    host: ""
+    port: 587
+    security: starttls     # starttls | ssl | none
+    username: ""
+    existingSecret: ""     # key smtp-password
+    fromAddress: ""        # empty: the address of the administrator
+  ## Proxies in front of the router or ingress (addresses or networks), so that Drupal sees the visitor's address.
+  trustedProxies: []
+
+## How nginx gets Drupal's code. auto: an image volume where the cluster supports it (OpenShift 4.20+,
+## Kubernetes 1.35+), a copy made at pod start elsewhere.
+codeVolume:
+  type: auto               # auto | image | copy
+
+php:
+  uploadMaxSize: 64M
+  memoryLimit: 256M
+  maxChildren: 0           # PHP workers per pod; 0: from size (10, 20, 40)
+  extraIni: ""             # extra php.ini lines
+
+nginx:
+  image:
+    registry: quay.io
+    repository: hygorhernane/nginx
+    tag: "1.26"
+    digest: ""
+    pullPolicy: IfNotPresent
+  resources:
+    requests: {cpu: 20m, memory: 32Mi}
+    limits: {memory: 128Mi}
+
+## Install and update Job.
+setup:
+  backoffLimit: 3
+  timeoutSeconds: 3600
+  resources:
+    requests: {cpu: 250m, memory: 256Mi}
+    limits: {memory: 1Gi}
+
+## Background tasks.
+cron:
+  enabled: true
+  intervalSeconds: 300
+  resources:
+    requests: {cpu: 50m, memory: 128Mi}
+    limits: {memory: 1Gi}
+
+database:
+  mode: bundled            # bundled (one PostgreSQL pod) | external
+  type: postgresql         # postgresql | mariadb | mysql (the last two only with mode external)
+  name: drupal
+  user: drupal
+  external:
+    host: ""
+    port: 0                # 0: 5432, or 3306 for mariadb and mysql
+    existingSecret: ""     # key db-password
+  image:
+    registry: registry.access.redhat.com
+    repository: hi/postgresql
+    tag: "18"
+    digest: ""
+    pullPolicy: IfNotPresent
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {memory: 1Gi}
+
+
+persistence:
+  data:                    # public and private files, exported configuration
+    existingClaim: ""
+    storageClass: ""       # empty: the cluster default
+    accessMode: ReadWriteOnce   # ReadWriteMany for ha.enabled, autoscaling or more than one replica
+    size: 10Gi
+  database:
+    storageClass: ""
+    accessMode: ReadWriteOnce
+    size: 10Gi
+
+## Leave UIDs empty on OpenShift. On plain Kubernetes set fsGroup, for example 65532.
+podSecurityContext: {}
+containerSecurityContext:
+  readOnlyRootFilesystem: true
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+service:
+  type: ClusterIP
+  port: 8080
+
+## auto = Route on OpenShift, Ingress elsewhere. Also: route, ingress, none.
+exposure:
+  type: auto
+  host: ""                 # required unless type is none or drupal.url is set
+  annotations: {}
+  tls:
+    enabled: true
+    termination: edge
+  ingress:
+    className: ""
+    tlsSecretName: ""
+
+networkPolicy:
+  enabled: true            # only the web port is reachable; the database only from Drupal's pods
+
+extraEnv: []               # added to every Drupal container
+nodeSelector: {}
+tolerations: []
+affinity: {}

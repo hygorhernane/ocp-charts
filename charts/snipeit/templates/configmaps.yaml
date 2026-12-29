@@ -1,0 +1,64 @@
+{{- $full := include "common.names.fullname" . -}}
+{{- $l := include "common.labels.selector" (dict "context" $) -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-env
+  labels: {{- $l | nindent 4 }}
+data:
+  CHART_URL: {{ include "snipeit.url" . | quote }}
+  CHART_DB_HOST: {{ ternary .Values.database.external.host (printf "%s-db" $full) (eq .Values.database.mode "external") | quote }}
+  CHART_DB_PORT: {{ include "snipeit.dbPort" . | quote }}
+  CHART_DB_TYPE: {{ .Values.database.type | quote }}
+  CHART_DB_NAME: {{ .Values.database.name | quote }}
+  CHART_DB_USER: {{ .Values.database.user | quote }}
+  APP_URL: {{ include "snipeit.url" . | quote }}
+  APP_TIMEZONE: {{ .Values.snipeit.timezone | quote }}
+  APP_LOCALE: {{ .Values.snipeit.language | quote }}
+  SECURE_COOKIES: {{ hasPrefix "https://" (include "snipeit.url" .) | quote }}
+  DB_CONNECTION: mysql
+  DB_HOST: {{ ternary .Values.database.external.host (printf "%s-db" $full) (eq .Values.database.mode "external") | quote }}
+  DB_PORT: {{ include "snipeit.dbPort" . | quote }}
+  DB_DATABASE: {{ .Values.database.name | quote }}
+  DB_USERNAME: {{ .Values.database.user | quote }}
+  {{- with .Values.snipeit.smtp }}
+  {{- if .enabled }}
+  MAIL_MAILER: smtp
+  MAIL_HOST: {{ .host | quote }}
+  MAIL_PORT: {{ .port | quote }}
+  MAIL_USERNAME: {{ .username | quote }}
+  MAIL_ENCRYPTION: {{ get (dict "starttls" "tls" "ssl" "ssl" "none" "null") .security | quote }}
+  {{- else }}
+  MAIL_MAILER: log   # no mail server: mails end in the container's log
+  {{- end }}
+  MAIL_FROM_ADDR: {{ default $.Values.snipeit.admin.email .fromAddress | quote }}
+  MAIL_REPLYTO_ADDR: {{ default $.Values.snipeit.admin.email .fromAddress | quote }}
+  {{- end }}
+  MAIL_FROM_NAME: {{ .Values.snipeit.siteName | quote }}
+  MAIL_REPLYTO_NAME: {{ .Values.snipeit.siteName | quote }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-config
+  labels: {{- $l | nindent 4 }}
+data:
+  site.json: |
+    {{- include "snipeit.site" . | nindent 4 }}
+  php.ini: |
+    auto_prepend_file = /scripts/prepend.php
+    memory_limit = {{ .Values.php.memoryLimit }}
+    post_max_size = {{ .Values.php.uploadMaxSize }}
+    upload_max_filesize = {{ .Values.php.uploadMaxSize }}
+    date.timezone = {{ .Values.snipeit.timezone | quote }}
+    session.cookie_secure = {{ ternary 1 0 (hasPrefix "https://" (include "snipeit.url" .)) }}
+    {{- with .Values.php.extraIni }}
+    {{- . | nindent 4 }}
+    {{- end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-scripts
+  labels: {{- $l | nindent 4 }}
+data: {{- (.Files.Glob "files/scripts/*.php").AsConfig | nindent 2 }}

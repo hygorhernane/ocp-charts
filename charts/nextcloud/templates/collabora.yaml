@@ -1,0 +1,120 @@
+{{- if .Values.collabora.enabled }}
+{{- $full := include "common.names.fullname" . -}}
+{{- $name := printf "%s-collabora" $full -}}
+{{- $tls := .Values.exposure.tls -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "collabora") | nindent 4 }}
+spec:
+  replicas: 1   # a document lives in the pod that opened it
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "collabora") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "common.labels.selector" (dict "context" $ "component" "collabora") | nindent 8 }}
+    spec:
+      serviceAccountName: {{ include "common.names.serviceAccount" . }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- include "common.images.pullSecrets" . | nindent 6 }}
+      {{- include "common.security.pod" . | nindent 6 }}
+      terminationGracePeriodSeconds: 60   # open documents are saved first
+      containers:
+        - name: collabora
+          image: {{ include "common.images.image" (dict "image" .Values.collabora.image "context" $) }}
+          imagePullPolicy: {{ .Values.collabora.image.pullPolicy }}
+          {{- include "common.security.container" . | nindent 10 }}
+          env:
+            - {name: COOL_WOPI_HOSTS, value: {{ printf "http://%s:%d" $full (int .Values.service.port) | quote }}}
+            - {name: COOL_SERVER_NAME, value: {{ .Values.collabora.host | quote }}}
+            - {name: COOL_PROOF_KEY_FILE, value: /secrets/proof-key}
+            - name: COOL_EXTRA_PARAMS
+              value: {{ printf "--o:net.frame_ancestors=%s --o:ssl.termination=%t %s" (include "nextcloud.url" .) $tls.enabled .Values.collabora.extraParams | trim | quote }}
+          ports: [{name: http, containerPort: 9980}]
+          startupProbe: {httpGet: {path: /, port: http}, periodSeconds: 3, failureThreshold: 60}
+          readinessProbe: {httpGet: {path: /, port: http}, periodSeconds: 10}
+          livenessProbe: {httpGet: {path: /, port: http}, periodSeconds: 30, timeoutSeconds: 10, failureThreshold: 4}
+          {{- include "common.resources" (dict "resources" .Values.collabora.resources) | nindent 10 }}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+            - {name: secrets, mountPath: /secrets, readOnly: true}
+      volumes:
+        - {name: tmp, emptyDir: {}}
+        - name: secrets
+          secret:
+            secretName: {{ $full }}
+            items: [{key: collabora-proof-key, path: proof-key}]
+      {{- with .Values.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "collabora") | nindent 4 }}
+spec:
+  ports: [{name: http, port: 9980, targetPort: http}]
+  selector: {{- include "common.labels.selector" (dict "context" $ "component" "collabora") | nindent 4 }}
+{{- if .Values.networkPolicy.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "collabora") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "collabora") | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - ports: [{port: 9980, protocol: TCP}]
+{{- end }}
+{{- $type := include "common.exposure.type" . }}
+{{- if eq $type "route" }}
+---
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: {{ $name }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "collabora") | nindent 4 }}
+  annotations: {{- merge (dict) .Values.exposure.annotations (dict "haproxy.router.openshift.io/timeout" "1h") | toYaml | nindent 4 }}
+spec:
+  host: {{ .Values.collabora.host }}
+  to: {kind: Service, name: {{ $name }}}
+  port: {targetPort: http}
+  {{- if $tls.enabled }}
+  tls: {termination: {{ $tls.termination }}, insecureEdgeTerminationPolicy: Redirect}
+  {{- end }}
+{{- else if eq $type "ingress" }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $name }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "collabora") | nindent 4 }}
+  {{- with .Values.exposure.annotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .Values.exposure.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  {{- if and $tls.enabled .Values.collabora.tlsSecretName }}
+  tls:
+    - hosts: [{{ .Values.collabora.host | quote }}]
+      secretName: {{ .Values.collabora.tlsSecretName }}
+  {{- end }}
+  rules:
+    - host: {{ .Values.collabora.host | quote }}
+      http:
+        paths:
+          - {path: /, pathType: Prefix, backend: {service: {name: {{ $name }}, port: {name: http}}}}
+{{- end }}
+{{- end }}

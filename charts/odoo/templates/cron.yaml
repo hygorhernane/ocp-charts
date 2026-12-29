@@ -1,0 +1,33 @@
+{{- if .Values.cron.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "common.names.fullname" . }}-cron
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "cron") | nindent 4 }}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "cron") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "odoo.pod.labels" (dict "context" $ "component" "cron") | nindent 8 }}
+      annotations: {{- include "odoo.pod.annotations" . | nindent 8 }}
+    spec:
+      {{- include "odoo.pod.common" . | nindent 6 }}
+      terminationGracePeriodSeconds: 120   # a running action may finish
+      initContainers:
+        {{- include "odoo.initWait" . | nindent 8 }}
+      containers:
+        - name: cron
+          {{- include "odoo.container.common" . | nindent 10 }}
+          # It also answers HTTP: for the probes, and for the PDF reports that scheduled actions make. No Service points here.
+          args: [server, --workers=0, --max-cron-threads={{ int .Values.cron.threads }}]
+          env: {{- include "odoo.env" . | nindent 12 }}
+          ports: [{name: http, containerPort: 8069}]
+          startupProbe: {httpGet: {path: /web/health, port: http}, periodSeconds: 3, timeoutSeconds: 5, failureThreshold: 60}
+          livenessProbe: {httpGet: {path: /web/health, port: http}, periodSeconds: 30, timeoutSeconds: 20, failureThreshold: 10}
+          {{- include "common.resources" (dict "resources" .Values.cron.resources) | nindent 10 }}
+          volumeMounts: {{- include "odoo.mounts" . | nindent 12 }}
+      volumes: {{- include "odoo.volumes" . | nindent 8 }}
+{{- end }}

@@ -1,0 +1,17 @@
+Nextcloud {{ include "nextcloud.version" . }} is being installed in namespace {{ .Release.Namespace }}. The first install takes a few minutes.
+
+Address:  {{ include "nextcloud.url" . }}
+User:     {{ .Values.nextcloud.admin.username }}
+Password: kubectl -n {{ .Release.Namespace }} get secret {{ include "nextcloud.adminSecret" . }} -o jsonpath='{.data.admin-password}' | base64 -d
+
+Progress: kubectl -n {{ .Release.Namespace }} get pods,jobs -l app.kubernetes.io/instance={{ .Release.Name }}
+Check:    helm test {{ .Release.Name }} -n {{ .Release.Namespace }}
+{{- if eq .Values.database.mode "bundled" }}
+
+The included PostgreSQL is one pod without backups. For production use database.mode=external.
+{{- end }}
+{{- if not .Values.nextcloud.admin.existingSecret }}
+
+With Argo CD or another tool that only renders the chart, set the existingSecret options: generated passwords
+would change on every sync.
+{{- end }}

@@ -1,0 +1,12 @@
+# Tested profile: your own database.
+size: small
+exposure:
+  host: odoo.example.com
+database:
+  mode: external
+  external:
+    host: postgres.example.com
+    existingSecret: odoo-external
+odoo:
+  admin:
+    existingSecret: odoo-external

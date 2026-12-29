@@ -1,0 +1,61 @@
+{{- $full := include "common.names.fullname" . -}}
+{{- $l := include "common.labels.selector" (dict "context" $) -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-env
+  labels: {{- $l | nindent 4 }}
+data:
+  CHART_URL: {{ include "drupal.url" . | quote }}
+  CHART_DB_HOST: {{ ternary .Values.database.external.host (printf "%s-db" $full) (eq .Values.database.mode "external") | quote }}
+  CHART_DB_PORT: {{ include "drupal.dbPort" . | quote }}
+  CHART_DB_TYPE: {{ .Values.database.type | quote }}
+  CHART_DB_NAME: {{ .Values.database.name | quote }}
+  CHART_DB_USER: {{ .Values.database.user | quote }}
+  {{- $url := urlParse (include "drupal.url" .) }}
+  DRUPAL_DB_DRIVER: {{ ternary "pgsql" "mysql" (eq .Values.database.type "postgresql") }}
+  DRUPAL_DB_HOST: {{ ternary .Values.database.external.host (printf "%s-db" $full) (eq .Values.database.mode "external") | quote }}
+  DRUPAL_DB_PORT: {{ include "drupal.dbPort" . | quote }}
+  DRUPAL_DB_NAME: {{ .Values.database.name | quote }}
+  DRUPAL_DB_USER: {{ .Values.database.user | quote }}
+  DRUPAL_DB_PASSWORD_FILE: /secrets/db-password
+  DRUPAL_TRUSTED_HOSTS: {{ join "," (concat (list (regexReplaceAll ":[0-9]+$" $url.host "")) .Values.drupal.extraHosts) | quote }}
+  {{- with .Values.drupal.smtp }}
+  {{- if .enabled }}
+  CHART_SMTP_HOST: {{ .host | quote }}
+  CHART_SMTP_PORT: {{ .port | quote }}
+  CHART_SMTP_USER: {{ .username | quote }}
+  CHART_SMTP_SECURITY: {{ .security }}
+  {{- end }}
+  {{- end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-config
+  labels: {{- $l | nindent 4 }}
+data:
+  site.json: |
+    {{- include "drupal.site" . | nindent 4 }}
+  {{- with .Values.drupal.extraSettings }}
+  extra-settings.php: |
+    <?php
+    {{- . | nindent 4 }}
+  {{- end }}
+  php.ini: |
+    auto_prepend_file = /scripts/prepend.php
+    memory_limit = {{ .Values.php.memoryLimit }}
+    post_max_size = {{ .Values.php.uploadMaxSize }}
+    upload_max_filesize = {{ .Values.php.uploadMaxSize }}
+    date.timezone = {{ .Values.drupal.timezone | quote }}
+    session.cookie_secure = {{ ternary 1 0 (hasPrefix "https://" (include "drupal.url" .)) }}
+    {{- with .Values.php.extraIni }}
+    {{- . | nindent 4 }}
+    {{- end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-scripts
+  labels: {{- $l | nindent 4 }}
+data: {{- (.Files.Glob "files/scripts/*.php").AsConfig | nindent 2 }}

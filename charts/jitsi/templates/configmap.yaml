@@ -1,0 +1,17 @@
+{{- $full := include "common.names.fullname" . -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $) | nindent 4 }}
+data:
+  config.js: |
+    {{- include "jitsi.configJs" . | nindent 4 }}
+  site.conf: |
+    {{- tpl (.Files.Get "files/site.conf") . | nindent 4 }}
+  prosody.cfg.lua: |
+    {{- tpl (.Files.Get "files/prosody.cfg.lua") . | nindent 4 }}
+  prosody.sh: |
+    {{- .Files.Get "files/prosody.sh" | nindent 4 }}
+  test.sh: |
+    {{- .Files.Get "files/test.sh" | nindent 4 }}
