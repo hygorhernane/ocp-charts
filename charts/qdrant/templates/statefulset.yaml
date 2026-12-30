@@ -1,0 +1,116 @@
+{{- $full := include "common.names.fullname" . -}}{{- $probe := include "qd.scheme" . | upper -}}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "server") | nindent 4 }}
+spec:
+  replicas: {{ include "qd.replicas" . }}
+  serviceName: {{ include "qd.headless" . }}
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "server") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "common.labels.standard" (dict "context" $ "component" "server") | nindent 8 }}
+      annotations:
+        checksum/config: {{ include "qd.config" . | sha256sum }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ include "common.names.serviceAccount" . }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- include "common.images.pullSecrets" . | nindent 6 }}
+      {{- include "common.security.pod" . | nindent 6 }}
+      terminationGracePeriodSeconds: 60
+      {{- if .Values.ha.enabled }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "server") | nindent 14 }}
+      {{- end }}
+      containers:
+        - name: qdrant
+          image: {{ include "common.images.image" (dict "image" .Values.image "context" $) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- include "common.security.container" . | nindent 10 }}
+          # The same words for every server: one that is told to start from itself is the first one.
+          args: [--config-path, /config/chart.yaml, --uri, "https://$(POD).{{ include "qd.headless" . }}.{{ .Release.Namespace }}.svc:6335", --bootstrap, {{ include "qd.first" . | quote }}]
+          env:
+            - {name: POD, valueFrom: {fieldRef: {fieldPath: metadata.name}}}
+            - {name: QDRANT__SERVICE__API_KEY, valueFrom: {secretKeyRef: {name: {{ include "qd.secret" . }}, key: api-key}}}
+            - {name: QDRANT__SERVICE__ALT_API_KEY, valueFrom: {secretKeyRef: {name: {{ include "qd.secret" . }}, key: alt-api-key, optional: true}}}      # while keys are changed
+            - {name: QDRANT__SERVICE__READ_ONLY_API_KEY, valueFrom: {secretKeyRef: {name: {{ include "qd.secret" . }}, key: read-only-api-key}}}
+            {{- if .Values.snapshots.s3.enabled }}
+            - {name: AWS_ACCESS_KEY_ID, valueFrom: {secretKeyRef: {name: {{ .Values.snapshots.s3.existingSecret }}, key: AWS_ACCESS_KEY_ID}}}
+            - {name: AWS_SECRET_ACCESS_KEY, valueFrom: {secretKeyRef: {name: {{ .Values.snapshots.s3.existingSecret }}, key: AWS_SECRET_ACCESS_KEY}}}
+            {{- end }}
+          ports:
+            - {name: http, containerPort: 6333}
+            - {name: grpc, containerPort: 6334}
+            - {name: p2p, containerPort: 6335}
+            {{- if .Values.monitoring.serviceMonitor.enabled }}
+            - {name: metrics, containerPort: 6340}
+            {{- end }}
+          # Ready at first only when the data is loaded and has caught up with the others.
+          startupProbe: {httpGet: {path: /readyz, port: http, scheme: {{ $probe }}}, periodSeconds: 3, timeoutSeconds: 5, failureThreshold: 600}
+          readinessProbe: {httpGet: {path: /healthz, port: http, scheme: {{ $probe }}}, periodSeconds: 5, timeoutSeconds: 5}
+          livenessProbe: {httpGet: {path: /livez, port: http, scheme: {{ $probe }}}, periodSeconds: 20, timeoutSeconds: 10, failureThreshold: 6}
+          resources: {{- include "qd.resources" . | nindent 12 }}
+          volumeMounts:
+            - {name: config, mountPath: /config, readOnly: true}
+            - {name: tls, mountPath: /tls, readOnly: true}
+            - {name: data, mountPath: /qdrant/storage}
+            - {name: snapshots, mountPath: /qdrant/snapshots}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - {name: config, configMap: {name: {{ $full }}}}
+        - {name: tls, secret: {secretName: {{ include "qd.tlsSecret" . }}}}
+        - {name: tmp, emptyDir: {}}
+        {{- if not .Values.persistence.data.enabled }}
+        - {name: data, emptyDir: {}}
+        {{- end }}
+        {{- if not .Values.snapshots.volume.enabled }}
+        - {name: snapshots, emptyDir: {}}
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity: {{- toYaml . | nindent 8 }}
+      {{- end }}
+  {{- if or .Values.persistence.data.enabled .Values.snapshots.volume.enabled }}
+  volumeClaimTemplates:
+    {{- range $name, $p := dict "data" .Values.persistence.data "snapshots" .Values.snapshots.volume }}
+    {{- if $p.enabled }}
+    - metadata:
+        name: {{ $name }}
+        labels: {{- include "common.labels.selector" (dict "context" $ "component" "server") | nindent 10 }}
+      spec:
+        accessModes: [{{ $p.accessMode }}]
+        {{- with $p.storageClass }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources: {requests: {storage: {{ $p.size }}}}
+    {{- end }}
+    {{- end }}
+  {{- end }}
+{{- if .Values.ha.enabled }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "server") | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "server") | nindent 6 }}
+{{- end }}

@@ -1,0 +1,30 @@
+apiVersion: v2
+name: spark
+description: Apache Spark cluster with encrypted traffic, a password for its pages, and Spark Connect for programs outside. For OpenShift and any Kubernetes.
+type: application
+version: 0.1.0
+appVersion: "4.3.0"
+kubeVersion: ">=1.29.0-0"
+home: https://github.com/hygorhernane/ocp-charts/tree/main/charts/spark
+icon: https://raw.githubusercontent.com/hygorhernane/ocp-charts/main/charts/spark/icon.svg
+sources:
+  - https://github.com/hygorhernane/ocp-charts/tree/main/charts/spark
+  - https://github.com/hygorhernane/ocp-images/tree/main/apps/spark
+  - https://github.com/apache/spark
+maintainers:
+  - name: Hygor Hernane
+    url: https://github.com/hygorhernane
+keywords: [spark, data, analytics, pyspark, openshift]
+dependencies:
+  - name: common
+    version: 0.1.x
+    repository: file://../common
+annotations:
+  charts.openshift.io/name: Apache Spark
+  charts.openshift.io/provider: Hygor Hernane
+  charts.openshift.io/supportURL: https://github.com/hygorhernane/ocp-charts/issues
+  artifacthub.io/license: Apache-2.0
+  artifacthub.io/containsSecurityUpdates: "false"
+  artifacthub.io/changes: |
+    - kind: added
+      description: First version

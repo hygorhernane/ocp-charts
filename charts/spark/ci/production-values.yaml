@@ -1,0 +1,24 @@
+# Tested profile: tables and history on a shared volume, Spark Connect for people outside, monitoring.
+size: medium
+exposure:
+  host: spark.example.com
+connect:
+  cores: 8
+  exposure:
+    host: spark-connect.example.com
+history:
+  enabled: true
+persistence:
+  shared:
+    enabled: true
+    storageClass: shared-files
+    size: 200Gi
+trustedCA:
+  openshift: true
+monitoring:
+  serviceMonitor:
+    enabled: true
+  rules:
+    enabled: true
+  dashboards:
+    enabled: true

@@ -1,0 +1,3 @@
+# Tested profile: the demo, without a Git server.
+demo:
+  enabled: true

@@ -1,0 +1,7 @@
+# Tested profile: lab.
+exposure:
+  host: kafka-ui.example.com
+kafka:
+  clusters:
+    - name: events
+      bootstrapServers: events-kafka-bootstrap:9092

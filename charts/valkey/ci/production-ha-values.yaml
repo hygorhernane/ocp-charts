@@ -1,0 +1,12 @@
+# Tested profile: a primary with two replicas, automatic takeover, encryption.
+size: medium
+ha:
+  enabled: true
+tls:
+  enabled: true
+persistence:
+  data:
+    size: 20Gi
+monitoring:
+  exporter:
+    enabled: true

@@ -1,0 +1,31 @@
+{{- $full := include "common.names.fullname" . -}}
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ $full }}-test
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "test") | nindent 4 }}
+  annotations:
+    helm.sh/hook: test
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  restartPolicy: Never
+  {{- include "opensearch.pod" . | nindent 2 }}
+  containers:
+    - name: test
+      {{- include "opensearch.container" . | nindent 6 }}
+      command: [bash, /scripts/test.sh]
+      env:
+        {{- include "opensearch.env" . | nindent 8 }}
+        - {name: PORT, value: {{ .Values.service.port | quote }}}
+        - {name: DASHBOARDS, value: {{ .Values.dashboards.enabled | quote }}}
+        - {name: DEMO, value: {{ .Values.demo.enabled | quote }}}
+        - {name: BACKUP, value: {{ .Values.backup.enabled | quote }}}
+      resources: {requests: {cpu: 20m, memory: 32Mi}, limits: {memory: 128Mi}}
+      volumeMounts:
+        - {name: scripts, mountPath: /scripts, readOnly: true}
+        - {name: secrets, mountPath: /secrets, readOnly: true}
+        {{- include "opensearch.caMounts" . | nindent 8 }}
+  volumes:
+    - {name: scripts, configMap: {name: {{ $full }}-scripts}}
+    - {name: secrets, secret: {secretName: {{ include "opensearch.secret" . }}, defaultMode: 0440, items: [{key: admin-password, path: admin-password}, {key: monitor-password, path: monitor-password}]}}
+    {{- include "opensearch.caVolumes" (dict "context" $ "key" false) | nindent 4 }}

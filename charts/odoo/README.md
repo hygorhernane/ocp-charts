@@ -14,7 +14,7 @@ capabilities, read-only root filesystem.
 ## Install
 
 ```sh
-helm install my-odoo oci://quay.io/hygorhernane/charts/odoo --version 0.1.0 \
+helm install my-odoo odoo --repo https://hygorhernane.github.io/ocp-charts --version 0.1.0 \
   --set exposure.host=odoo.apps.example.com \
   --set odoo.language=pt_BR --set odoo.country=BR --set 'odoo.modules={crm,sale_management}'
 ```

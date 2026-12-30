@@ -96,7 +96,7 @@ nginx:
   image:
     registry: quay.io
     repository: hygorhernane/nginx
-    tag: "1.26"
+    tag: "1.30"
     digest: ""
     pullPolicy: IfNotPresent
   resources:

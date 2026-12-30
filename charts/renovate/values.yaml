@@ -1,0 +1,96 @@
+## Option names follow CONVENTIONS.md at the repository root.
+
+global:
+  imageRegistry: ""
+  imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+commonLabels: {}
+
+image:
+  registry: quay.io
+  repository: hygorhernane/renovate
+  tag: "45.59.1-1"
+  digest: ""       # pin in production; wins over tag
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+size: small        # small, medium or large; explicit resources win
+resources: {}
+
+demo:
+  enabled: false   # a job that looks through a small example project and prints which versions are old; needs no Git server
+
+## When it looks. Renovate runs, does its work and ends; nothing runs in between.
+schedule: "17 * * * *"
+timezone: UTC
+suspend: false                 # true: pause
+timeoutMinutes: 120            # a run that takes longer is stopped
+history: {successful: 3, failed: 3}
+
+renovate:
+  platform: gitlab             # github | gitlab | gitea | forgejo | bitbucket | bitbucket-server | azure | gerrit | codecommit | scm-manager
+  endpoint: ""                 # address of its API; empty: the public service of github or gitlab
+  ## Secret with renovate-token: the access key of an account of its own for Renovate. Optional: github-com-token, a key
+  ## without any rights, so that github.com answers more often and with release notes.
+  existingSecret: ""
+  repositories: []             # [group/project, ...]
+  autodiscover: false          # true: every project in which the account may write
+  autodiscoverFilter: []       # only these: ["platform/*"]
+  dryRun: ""                   # full: only say what it would do | lookup | extract
+  onboarding: true             # first propose a settings file (renovate.json) to each project
+  requireConfig: required      # required: leave projects without settings file alone | optional
+  gitAuthor: ""                # Renovate <renovate@example.com>
+  logLevel: info               # debug | info | warn
+  ## Any other setting of Renovate by its own name, for all projects: {extends: ["config:recommended"], prHourlyLimit: 4}
+  config: {}
+  ## $(NAME) anywhere in config becomes the key NAME of this Secret, for the passwords of registries:
+  ## hostRules: [{matchHost: registry.example.com, username: reader, password: $(REGISTRY_PASSWORD)}]
+  variables:
+    existingSecret: ""
+  envFrom: []                  # more environment variables, for example HTTPS_PROXY and NO_PROXY from a ConfigMap
+
+## What Renovate has already looked up. none: anew at every run.
+cache:
+  mode: none                   # none | external (Valkey or Redis)
+  external:
+    host: ""
+    port: 6379
+    tls: false
+    existingSecret: ""         # key cache-password
+
+persistence:
+  cache: {enabled: false, storageClass: "", accessMode: ReadWriteOnce, size: 10Gi}      # keep the cache on a volume instead
+  workspace: {size: 10Gi}      # room for the projects during a run, on the node's disk
+
+## Certificate authorities of your own, besides the public ones: for the Git server and registries.
+trustedCA:
+  existingConfigMap: ""        # keys that end in .crt or .pem
+  openshift: false             # also those of OpenShift's cluster-wide proxy settings
+
+networkPolicy:
+  enabled: true                # nobody may connect to Renovate; it may connect to the Git server, registries and so on
+
+monitoring:
+  rules:
+    enabled: false             # alerts: a run failed, no good run for some time. Needs the Prometheus Operator
+    hoursWithoutSuccess: 6     # raise it when the schedule is rarer
+  dashboards:
+    enabled: false             # a Grafana dashboard in a ConfigMap, found by its label
+    labels: {grafana_dashboard: "1"}
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+## restricted-v2 compatible; leave the IDs empty on OpenShift. Plain Kubernetes: fsGroup: 65532.
+podSecurityContext: {}
+containerSecurityContext:
+  readOnlyRootFilesystem: true
+
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

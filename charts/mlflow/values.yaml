@@ -1,0 +1,146 @@
+## Option names follow CONVENTIONS.md at the repository root.
+
+global:
+  imageRegistry: ""
+  imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+commonLabels: {}
+
+image:
+  registry: quay.io
+  repository: hygorhernane/mlflow
+  tag: "3.19.0-3"
+  digest: ""                     # pin in production; wins over tag
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+size: small                      # small, medium or large: 2, 4 or 8 server processes with memory and processors; explicit resources win
+resources: {}                    # with your own: about 350Mi for each server process
+
+demo:
+  enabled: false                 # an experiment with wines, a model in the registry and a few AI traces; as secure as without it
+
+ha:
+  enabled: false                 # several pods; the files must be in a bucket, or on a volume that several pods can use
+  replicas: 2
+
+mlflow:
+  existingSecret: ""             # keys admin-password, server-key, encryption-key, metrics-password, and for oidc cookie-secret (32 characters), proxy-password; empty: generated and kept
+  ## Closed doors. Open only what you need.
+  jobs: false                    # work that MLflow does itself in the background, for example judging answers with an AI model; one pod only, and 1.5 GiB more memory
+  allowedHosts: []               # more names under which programs reach MLflow; the chart's own are known. It refuses others
+  config: {}                     # any setting of MLflow by its name, for example {MLFLOW_HTTP_REQUEST_TIMEOUT: 300}
+  envFrom: []                    # the same from Secrets or ConfigMaps
+
+auth:
+  type: local                    # local: accounts of MLflow | oidc: people use the company sign-in, programs use accounts
+  ## What somebody may do with experiments and models of others, until their owner or an administrator permits more:
+  ## NO_PERMISSIONS | READ | USE | EDIT | MANAGE
+  defaultPermission: NO_PERMISSIONS
+  adminUser: admin               # its password is in the Secret, and is set again at every start
+  ## Accounts for programs, or for people without a company sign-in. Made at the start; the password is always the one in the Secret.
+  accounts: []
+  # - name: training
+  #   admin: false
+  #   existingSecret: mlflow-training       # key password, at least 12 characters
+  oidc:
+    issuer: ""                   # https://keycloak.example.com/realms/main
+    clientId: mlflow
+    existingSecret: ""           # key oidc-client-secret
+    scopes: [openid, profile, email]
+    emailClaim: email            # people are known by their mail address
+    allowUnverifiedEmail: false  # true only if your sign-in service never says that addresses are verified, and people cannot change theirs
+    groupsClaim: groups
+    allowedGroups: []            # only members may come in; empty: everybody whom the sign-in service lets through
+    adminGroups: []              # members are administrators; checked at every request
+    sessionHours: 12             # then people sign in again
+  proxy:                         # oauth2-proxy, in the same pod; only for oidc
+    image:
+      registry: registry.access.redhat.com
+      repository: hi/oauth2-proxy
+      tag: "1798405958"          # 7.15.6
+      digest: ""
+      pullPolicy: IfNotPresent
+    resources:
+      requests: {cpu: 20m, memory: 48Mi}
+      limits: {memory: 192Mi}
+
+database:                        # experiments, runs, numbers, the registry, traces, accounts
+  mode: bundled                  # bundled (one PostgreSQL pod) | external
+  name: mlflow
+  user: mlflow
+  external:
+    host: ""
+    port: 5432
+    sslMode: prefer              # disable | prefer | require | verify-full
+    existingSecret: ""           # key db-password
+  image:
+    registry: registry.access.redhat.com
+    repository: hi/postgresql
+    tag: "18"
+    digest: ""
+    pullPolicy: IfNotPresent
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {memory: 1Gi}
+
+## Models, pictures and other files in a bucket instead of the volume. Programs send them through MLflow and never see these keys.
+objectStorage:
+  enabled: false
+  endpoint: ""                   # https://s3.example.com; empty: Amazon S3
+  region: us-east-1
+  bucket: ""
+  prefix: mlflow
+  existingSecret: ""             # keys as below; a Secret made by an ObjectBucketClaim (OpenShift Data Foundation) fits
+  accessKeyKey: AWS_ACCESS_KEY_ID
+  secretKeyKey: AWS_SECRET_ACCESS_KEY
+
+## Certificate authorities of your own, besides the public ones: for the sign-in service, the bucket and the database.
+trustedCA:
+  existingConfigMap: ""          # keys that end in .crt or .pem
+  openshift: false               # also those of OpenShift's cluster-wide proxy settings
+
+persistence:
+  artifacts: {storageClass: "", accessMode: ReadWriteOnce, size: 20Gi}    # models and files, unless objectStorage is on; kept at uninstall
+  database: {storageClass: "", accessMode: ReadWriteOnce, size: 8Gi}
+
+exposure:
+  type: auto                     # route on OpenShift, ingress elsewhere; or none
+  host: ""                       # required unless type is none
+  annotations: {}
+  tls:
+    enabled: true
+    termination: edge
+  ingress:
+    className: ""
+    tlsSecretName: ""
+
+networkPolicy:
+  enabled: true                  # only the web page and the interface for programs are reachable; the database only from MLflow
+
+monitoring:
+  serviceMonitor:
+    enabled: false               # MLflow's numbers for the Prometheus Operator, with a password that opens nothing else
+    interval: 30s
+  rules:
+    enabled: false               # alerts: MLflow down, database down, disks almost full, and with serviceMonitor many errors
+  dashboards:
+    enabled: false               # a Grafana dashboard in a ConfigMap, found by its label; needs serviceMonitor.enabled
+    labels: {grafana_dashboard: "1"}
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}                # for example the role for a bucket at Amazon
+
+## restricted-v2 compatible; leave the IDs empty on OpenShift. Plain Kubernetes: fsGroup: 65532.
+podSecurityContext: {}
+containerSecurityContext:
+  readOnlyRootFilesystem: true
+
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

@@ -1,0 +1,35 @@
+{{- $full := include "common.names.fullname" . -}}
+{{- $ns := .Release.Namespace -}}
+NATS {{ .Chart.AppVersion }} is being installed in namespace {{ $ns }}{{ if .Values.ha.enabled }}, {{ include "nats.replicas" . }} servers{{ end }}.
+
+Address:   nats://{{ $full }}.{{ $ns }}.svc:{{ .Values.service.port }}
+{{- if include "nats.exposed" . | regexMatch "route|ingress" }}
+Outside:   {{ ternary "wss" "ws" .Values.exposure.tls.enabled }}://{{ .Values.exposure.host }}
+{{- end }}
+User:      {{ include "nats.firstUser" . }}
+Password:  kubectl -n {{ $ns }} get secret {{ include "nats.secret" . }} -o jsonpath='{.data.{{ include "nats.firstUser" . }}-password}' | base64 -d
+{{- if .Values.tls.enabled }}
+Encrypted: clients need the certificate ca.crt from the Secret {{ include "nats.tlsSecret" . }}
+{{- end }}
+
+Check:     helm test {{ .Release.Name }} -n {{ $ns }}
+{{- if .Values.demo.enabled }}
+
+Demo: 300 orders of a small shop, prices and a file. Not for production. The README shows how to look at them.
+{{- end }}
+{{- if .Values.ha.enabled }}
+
+A stream has one copy unless its maker asks for more: use replicas 3 for everything that must survive the loss of a server.
+{{- else if .Values.nats.jetstream.enabled }}
+
+This is one server. Moving to several servers later means copying the streams: for production start with ha.enabled=true.
+{{- end }}
+{{- if and .Values.networkPolicy.enabled (not .Values.networkPolicy.from) }}
+
+Only pods of this namespace may connect. For others, set networkPolicy.from.
+{{- end }}
+{{- if not .Values.nats.existingSecret }}
+
+With Argo CD or another tool that only renders the chart, set nats.existingSecret{{ if include "nats.certs" . }} and tls.existingSecret{{ end }}: generated values
+would change on every sync.
+{{- end }}

@@ -1,0 +1,50 @@
+{{- $v := .Values -}}{{- $full := include "common.names.fullname" . -}}
+{{- define "opensearch.setup.podSpec" -}}
+{{- $v := .Values -}}{{- $full := include "common.names.fullname" . -}}
+{{ include "opensearch.pod" . }}
+restartPolicy: OnFailure
+containers:
+  - name: setup
+    {{- include "opensearch.container" . | nindent 4 }}
+    command: [bash, /scripts/setup.sh]
+    env:
+      {{- include "opensearch.env" . | nindent 6 }}
+      - {name: DEMO, value: {{ $v.demo.enabled | quote }}}
+      - {name: OPENSEARCH_JAVA_OPTS, value: "-Xmx256m"}
+      {{- if $v.backup.enabled }}
+      - {name: S3_BUCKET, value: {{ $v.objectStorage.bucket | quote }}}
+      - {name: S3_PREFIX, value: {{ $v.objectStorage.prefix | quote }}}
+      {{- end }}
+    resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {memory: 768Mi}}
+    volumeMounts:
+      - {name: tmp, mountPath: /tmp}
+      - {name: settings, mountPath: /settings, readOnly: true}
+      - {name: scripts, mountPath: /scripts, readOnly: true}
+      - {name: secrets, mountPath: /secrets, readOnly: true}
+      {{- include "opensearch.caMounts" . | nindent 6 }}
+volumes:
+  - {name: tmp, emptyDir: {medium: Memory, sizeLimit: 64Mi}}
+  - {name: settings, configMap: {name: {{ $full }}}}
+  - {name: scripts, configMap: {name: {{ $full }}-scripts}}
+  - name: secrets
+    secret:
+      secretName: {{ include "opensearch.secret" . }}
+      defaultMode: 0440
+      items: [{key: admin-password, path: admin-password}, {key: monitor-password, path: monitor-password}, {key: dashboards-password, path: kibanaserver-password}]
+  {{- include "opensearch.caVolumes" (dict "context" $ "key" true) | nindent 2 }}
+{{- end -}}
+{{- /* A Job cannot be changed, so its name carries a hash of what it runs: a change makes a new Job. */ -}}
+{{- $spec := include "opensearch.setup.podSpec" . -}}
+{{- $labels := include "common.labels.selector" (dict "context" $ "component" "setup") -}}
+{{- $hash := printf "%s%s%v%s%s%s%s%s" $spec $labels $v.setup.backoffLimit (.Files.Get "files/scripts/setup.sh") (include "opensearch.securityConfig" .) (include "opensearch.roleGroups" .) (include "opensearch.backupPolicy" .) (toJson $v.setup.requests) | sha256sum | trunc 8 -}}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $full | trunc 48 | trimSuffix "-" }}-setup-{{ $hash }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "setup") | nindent 4 }}
+spec:
+  backoffLimit: {{ $v.setup.backoffLimit }}
+  template:
+    metadata:
+      labels: {{- $labels | nindent 8 }}
+    spec: {{- $spec | nindent 6 }}

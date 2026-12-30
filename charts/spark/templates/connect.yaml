@@ -1,0 +1,47 @@
+{{- $v := .Values -}}{{- $full := include "common.names.fullname" . -}}{{- $c := $v.connect -}}
+{{- if $c.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $full }}-connect
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "connect") | nindent 4 }}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "connect") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "common.labels.standard" (dict "context" $ "component" "connect") | nindent 8 }}
+      annotations: {{- include "spark.annotations" . | nindent 8 }}
+    spec:
+      {{- include "spark.pod" . | nindent 6 }}
+      containers:
+        - name: connect
+          {{- include "spark.container" . | nindent 10 }}
+          command: [bash, /scripts/start.sh, connect]
+          env:
+            {{- include "spark.env" . | nindent 12 }}
+            - {name: CORES, value: {{ $c.cores | quote }}}
+            - {name: DRIVER_MEMORY, value: {{ $c.driverMemory | quote }}}
+            - {name: EXECUTOR_MEMORY, value: {{ $c.executorMemory | quote }}}
+          {{- with $v.spark.envFrom }}
+          envFrom: {{- toYaml . | nindent 12 }}
+          {{- end }}
+          ports: [{name: grpc, containerPort: 15002}, {name: http, containerPort: 4040}]
+          startupProbe: {tcpSocket: {port: grpc}, periodSeconds: 3, failureThreshold: 100}
+          readinessProbe: {tcpSocket: {port: grpc}, periodSeconds: 10}
+          livenessProbe: {tcpSocket: {port: grpc}, periodSeconds: 20, timeoutSeconds: 5, failureThreshold: 6}
+          resources: {{- toYaml (default (dict "requests" (dict "cpu" "250m" "memory" "1Gi") "limits" (dict "memory" "2560Mi")) $c.resources) | nindent 12 }}
+          volumeMounts: {{- include "spark.mounts" . | nindent 12 }}
+      volumes: {{- include "spark.volumes" (dict "context" $ "keys" (list "auth-secret" "connect-token")) | nindent 8 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}-connect
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "connect") | nindent 4 }}
+spec:
+  ports: [{name: grpc, port: 15002, targetPort: grpc, protocol: TCP}, {name: http, port: 4040, targetPort: http, protocol: TCP}]
+  selector: {{- include "common.labels.selector" (dict "context" $ "component" "connect") | nindent 4 }}
+{{- end }}

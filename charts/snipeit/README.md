@@ -14,7 +14,7 @@ capabilities, read-only root filesystem.
 ## Install
 
 ```sh
-helm install my-assets oci://quay.io/hygorhernane/charts/snipeit --version 0.1.0 \
+helm install my-assets snipeit --repo https://hygorhernane.github.io/ocp-charts --version 0.1.0 \
   --set exposure.host=assets.apps.example.com --set snipeit.admin.email=me@example.com
 kubectl get secret my-assets-snipeit -o jsonpath='{.data.admin-password}' | base64 -d   # password of the user admin
 helm test my-assets

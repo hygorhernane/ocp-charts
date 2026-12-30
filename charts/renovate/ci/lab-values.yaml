@@ -1,0 +1,6 @@
+# Tested profile: lab.
+renovate:
+  platform: forgejo
+  endpoint: https://git.example.com/api/v1/
+  existingSecret: renovate
+  repositories: [team/shop]

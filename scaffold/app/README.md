@@ -5,7 +5,7 @@ APP_DESCRIPTION, packaged for OpenShift. Runs under the default `restricted-v2` 
 ## Install
 
 ```sh
-helm install my-APP_NAME oci://quay.io/hygorhernane/charts/APP_NAME --version 0.1.0
+helm install my-APP_NAME APP_NAME --repo https://hygorhernane.github.io/ocp-charts --version 0.1.0
 ```
 
 Or from the Helm repository:

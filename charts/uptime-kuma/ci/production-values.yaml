@@ -1,0 +1,54 @@
+# Tested profile: everything from the values, a MariaDB outside, numbers and alerts.
+size: medium
+exposure:
+  host: status.example.com
+kuma:
+  timezone: America/Sao_Paulo
+  variables:
+    existingSecret: kuma-variables
+  notifications:
+    - name: Operations
+      type: smtp
+      isDefault: true
+      smtpHost: mail.example.com
+      smtpPort: 587
+      smtpUsername: kuma
+      smtpPassword: $(MAIL_PASSWORD)
+      smtpFrom: kuma@example.com
+      smtpTo: operations@example.com
+  monitors:
+    - name: Shop
+      type: http
+      url: https://shop.example.com/
+      maxretries: 2
+      expiryNotification: true
+      group: Customers
+      tags: {team: web}
+    - name: Shop database
+      type: postgres
+      databaseConnectionString: postgres://watcher:$(DB_PASSWORD)@shop-db.shop.svc/shop
+      databaseQuery: SELECT 1
+      group: Inside
+  statusPages:
+    - slug: public
+      title: Our services
+      groups:
+        - {name: Customers, monitors: [Shop]}
+  settings:
+    entryPage: statusPage-public
+    keepDataPeriodDays: 90
+database:
+  mode: external
+  external:
+    host: mariadb.databases.svc
+    tls: true
+    existingSecret: kuma-db
+trustedCA:
+  existingConfigMap: company-ca
+monitoring:
+  serviceMonitor:
+    enabled: true
+  rules:
+    enabled: true
+  dashboards:
+    enabled: true

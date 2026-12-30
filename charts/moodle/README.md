@@ -12,7 +12,7 @@ with no extra permissions: any user ID, no capabilities, read-only root filesyst
 ## Install
 
 ```sh
-helm install my-moodle oci://quay.io/hygorhernane/charts/moodle --version 0.1.0 \
+helm install my-moodle moodle --repo https://hygorhernane.github.io/ocp-charts --version 0.1.0 \
   --set exposure.host=moodle.apps.example.com
 ```
 

@@ -1,0 +1,62 @@
+{{- include "wordpress.validate" . -}}
+{{- $v := .Values -}}{{- $full := include "common.names.fullname" . -}}{{- $n := include "wordpress.children" . | int -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $) | nindent 4 }}
+data:
+  site.json: |
+    {{- include "wordpress.site" . | nindent 4 }}
+  php.ini: |
+    memory_limit = {{ $v.php.memoryLimit }}
+    upload_max_filesize = {{ $v.php.uploadMaxSize }}
+    post_max_size = {{ $v.php.uploadMaxSize }}
+    expose_php = Off
+    display_errors = Off
+    date.timezone = UTC
+    opcache.validate_timestamps = 1
+    opcache.revalidate_freq = 10
+    {{- if $v.trustedCA.existingConfigMap }}
+    openssl.cafile = /ca/ca.pem
+    curl.cainfo = /ca/ca.pem
+    {{- end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-scripts
+  labels: {{- include "common.labels.standard" (dict "context" $) | nindent 4 }}
+data:
+  {{- (.Files.Glob "files/scripts/*").AsConfig | nindent 2 }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-web
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "web") | nindent 4 }}
+data:
+  php-fpm-pool: |      # no .conf: nginx reads every .conf of this folder
+    [www]
+    listen = 127.0.0.1:9000   ; only nginx, in the same pod, may talk to PHP
+    pm.max_children = {{ $n }}
+    pm.start_servers = {{ max 1 (div $n 5) }}
+    pm.min_spare_servers = {{ max 1 (div $n 5) }}
+    pm.max_spare_servers = {{ max 2 (div $n 2) }}
+    pm.max_requests = 500
+  headers.inc: |
+    add_header X-Content-Type-Options nosniff always;
+    add_header X-Frame-Options SAMEORIGIN always;
+    add_header Referrer-Policy strict-origin-when-cross-origin always;
+    {{- if hasPrefix "https:" (include "wordpress.url" .) }}
+    add_header Strict-Transport-Security "max-age=31536000" always;
+    {{- end }}
+  fastcgi.inc: |
+    {{- .Files.Get "files/nginx-fastcgi.inc" | nindent 4 }}
+  default.conf: |
+    {{- $p := "" }}{{ range $v.wordpress.trustedProxies }}{{ $p = printf "%s    set_real_ip_from %s;\n" $p . }}{{ end }}{{ if $p }}{{ $p = printf "%s    real_ip_recursive on;\n" $p }}{{ end }}
+    {{- .Files.Get "files/nginx-site.conf" | replace "@UPLOAD@" (lower $v.php.uploadMaxSize) | replace "@PROXIES@" $p | replace "@XMLRPC@" (ternary "" "    location = /xmlrpc.php { return 404; }" $v.wordpress.xmlrpc) | nindent 4 }}
+    {{- if $v.monitoring.exporter.enabled }}
+    # For the exporter in the same pod only.
+    server { listen 127.0.0.1:8081; access_log off; location = /stub_status { stub_status; } location / { return 404; } }
+    {{- end }}

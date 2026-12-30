@@ -1,0 +1,43 @@
+{{- $full := include "common.names.fullname" . -}}{{- $ns := .Release.Namespace -}}{{- $sec := include "vec.inputsSecret" . -}}
+Vector {{ .Chart.AppVersion }} is being installed in namespace {{ $ns }}{{ if .Values.ha.enabled }}, {{ include "vec.replicas" . }} pods{{ end }}.
+
+Address:   {{ $full }}.{{ $ns }}.svc
+{{- range include "vec.ports" . | fromJsonArray }}
+           {{ .port }}  {{ .name }}{{ if not .password }} (no password: networkPolicy{{ if $.Values.tls.verifyClients }} and certificates{{ end }} decide who may send){{ end }}
+{{- end }}
+{{- if ne (include "common.exposure.type" .) "none" }}
+Outside:   https://{{ .Values.exposure.host }}
+{{- end }}
+{{- if .Values.inputs.http.enabled }}
+User:      {{ .Values.inputs.http.user }}
+Password:  kubectl -n {{ $ns }} get secret {{ $sec }} -o jsonpath='{.data.http-password}' | base64 -d
+{{- end }}
+{{- if .Values.inputs.splunk.enabled }}
+Token:     kubectl -n {{ $ns }} get secret {{ $sec }} -o jsonpath='{.data.splunk-token}' | base64 -d
+{{- end }}
+{{- if .Values.tls.enabled }}
+Encrypted: senders need the certificate ca.crt from the Secret {{ include "vec.tlsSecret" . }}
+{{- end }}
+
+Check:     helm test {{ .Release.Name }} -n {{ $ns }}
+{{- if .Values.demo.enabled }}
+Demo:      kubectl -n {{ $ns }} logs {{ $full }}-0 --tail=8 -f      example events, with their secrets hidden
+{{- end }}
+{{- if not .Values.outputs }}
+
+There is no output yet: events are printed in the pod's own log. Set outputs. If your cluster's log collector sends to this
+Vector, set one before you connect it, or every event comes back again and again.
+{{- end }}
+{{- if not .Values.masking.enabled }}
+
+WARNING: masking is off. Passwords and tokens in events are stored and sent on readable.
+{{- end }}
+{{- if and .Values.networkPolicy.enabled (not .Values.networkPolicy.from) }}
+
+Only pods of this namespace may send. For others, set networkPolicy.from.
+{{- end }}
+{{- if or (and (include "vec.withPassword" .) (not .Values.inputs.existingSecret)) (and .Values.tls.enabled (not .Values.tls.existingSecret)) }}
+
+With Argo CD or another tool that only renders the chart, set inputs.existingSecret{{ if .Values.tls.enabled }} and tls.existingSecret{{ end }}: generated values
+would change on every sync.
+{{- end }}

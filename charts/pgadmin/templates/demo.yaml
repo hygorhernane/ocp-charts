@@ -1,0 +1,99 @@
+{{- if .Values.demo.enabled }}
+{{- $name := printf "%s-demo" (include "common.names.fullname" .) -}}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $name }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "demo") | nindent 4 }}
+spec:
+  replicas: 1
+  podManagementPolicy: Parallel      # so that a corrected setting also replaces a pod that never became ready
+  serviceName: {{ $name }}
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "demo") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "common.labels.selector" (dict "context" $ "component" "demo") | nindent 8 }}
+    spec:
+      serviceAccountName: {{ include "common.names.serviceAccount" . }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- include "common.images.pullSecrets" . | nindent 6 }}
+      {{- include "common.security.pod" . | nindent 6 }}
+      terminationGracePeriodSeconds: 60
+      initContainers:
+        # OpenShift runs the pod with a user ID that has no name; initdb needs one. The image would add it to
+        # /etc/passwd itself, which a read-only root filesystem does not allow.
+        - name: user-name
+          image: {{ include "common.images.image" (dict "image" .Values.demo.image "context" $) }}
+          imagePullPolicy: {{ .Values.demo.image.pullPolicy }}
+          {{- include "common.security.container" . | nindent 10 }}
+          command: [bash, -c, 'cp /etc/passwd /user/passwd; whoami >/dev/null 2>&1 || echo "app:x:$(id -u):0::/tmp:/sbin/nologin" >> /user/passwd']
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 64Mi}
+          volumeMounts: [{name: user, mountPath: /user}]
+      containers:
+        - name: postgresql
+          image: {{ include "common.images.image" (dict "image" .Values.demo.image "context" $) }}
+          imagePullPolicy: {{ .Values.demo.image.pullPolicy }}
+          {{- include "common.security.container" . | nindent 10 }}
+          env:
+            - {name: POSTGRES_DB, value: shop}
+            - {name: POSTGRES_USER, value: shop}
+            - {name: POSTGRES_PASSWORD_FILE, value: /secrets/db-password}
+            - {name: PGDATA, value: /var/lib/postgresql/data/pgdata}
+          ports: [{name: postgresql, containerPort: 5432}]
+          startupProbe:
+            exec: {command: [pg_isready, -h, 127.0.0.1, -U, shop, -d, shop]}
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            exec: {command: [pg_isready, -h, 127.0.0.1, -U, shop, -d, shop]}
+            periodSeconds: 5
+          livenessProbe:
+            exec: {command: [pg_isready, -h, 127.0.0.1, -U, shop, -d, shop]}
+            periodSeconds: 20
+            failureThreshold: 6
+          resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {memory: 512Mi}}
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/postgresql/data}
+            - {name: tmp, mountPath: /tmp}
+            - {name: run, mountPath: /run/postgresql}
+            - {name: user, mountPath: /etc/passwd, subPath: passwd, readOnly: true}
+            - {name: secrets, mountPath: /secrets, readOnly: true}
+            - {name: example, mountPath: /docker-entrypoint-initdb.d, readOnly: true}
+      volumes:
+        - {name: tmp, emptyDir: {}}
+        - {name: run, emptyDir: {}}
+        - {name: data, emptyDir: {}}      # examples only: made again at every start
+        - {name: example, configMap: {name: {{ $name }}}}
+        - {name: user, emptyDir: {}}
+        - name: secrets
+          secret:
+            secretName: {{ $name }}
+            items: [{key: db-password, path: db-password}]
+      {{- with .Values.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "demo") | nindent 4 }}
+data:
+  {{- (.Files.Glob "files/demo/*").AsConfig | nindent 2 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "demo") | nindent 4 }}
+spec:
+  ports: [{name: postgresql, port: 5432, targetPort: postgresql}]
+  selector: {{- include "common.labels.selector" (dict "context" $ "component" "demo") | nindent 4 }}
+{{- end }}

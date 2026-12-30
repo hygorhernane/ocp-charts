@@ -1,0 +1,23 @@
+{{- $full := include "common.names.fullname" . -}}
+Gitea is being installed in namespace {{ .Release.Namespace }}. The first start takes about a minute.
+
+Web:        {{ include "gitea.url" . }}
+{{- if .Values.ssh.enabled }}
+SSH:        ssh://git@{{ include "gitea.sshHost" . }}:{{ .Values.ssh.port }}/<owner>/<repository>.git{{ if eq .Values.ssh.type "ClusterIP" }}  (inside the cluster only: see ssh.type){{ end }}
+{{- end }}
+User:       {{ .Values.gitea.admin.username }}
+Password:   kubectl -n {{ .Release.Namespace }} get secret {{ include "gitea.secret" . }} -o jsonpath='{.data.admin-password}' | base64 -d
+{{- if eq .Values.auth.type "oidc" }}
+Sign-in:    {{ .Values.auth.oidc.issuer }}; its redirect address must be {{ include "gitea.url" . }}user/oauth2/{{ .Values.auth.oidc.name }}/callback
+{{- end }}
+
+Check:      helm test {{ .Release.Name }} -n {{ .Release.Namespace }}
+{{- if .Values.demo.enabled }}
+
+Demo: open {{ include "gitea.url" . }}example/web-shop. Not for production.
+{{- end }}
+
+Backup: the volume {{ default (printf "%s-data" $full) .Values.persistence.data.existingClaim }}, the database and the Secret {{ include "gitea.secret" . }}, together.
+{{- if not .Values.gitea.existingSecret }}
+With Argo CD or another tool that only renders the chart, set gitea.existingSecret: generated values would change on every sync.
+{{- end }}

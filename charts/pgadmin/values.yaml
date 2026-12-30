@@ -1,0 +1,101 @@
+## Option names follow CONVENTIONS.md at the repository root.
+
+global:
+  imageRegistry: ""
+  imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+commonLabels: {}
+
+image:
+  registry: quay.io
+  repository: hygorhernane/pgadmin4
+  tag: "9.20-2"
+  digest: ""       # pin in production; wins over tag
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+size: small        # small, medium or large; explicit resources win
+resources: {}
+
+demo:
+  enabled: false   # an example PostgreSQL with a small web shop, ready in the list of servers; as secure as without it
+  image:
+    registry: registry.access.redhat.com
+    repository: hi/postgresql
+    tag: "18"
+    digest: ""
+    pullPolicy: IfNotPresent
+
+pgadmin:
+  admin:
+    email: admin@example.com     # signs in with this address
+    existingSecret: ""           # key admin-password (used at the first start only), and with auth.type oidc also encryption-key; empty: generated and kept
+  ## Any setting of pgAdmin's config.py by its own name, for example {SESSION_EXPIRATION_TIME: 1, ENABLE_PSQL: false}
+  config: {}
+
+## Servers that everybody finds in the list. Each person signs in to them with a database user of their own.
+servers: []
+#  - name: Shop
+#    group: Production
+#    host: shop-db.shop.svc
+#    port: 5432
+#    database: shop
+#    sslMode: require            # disable | prefer | require | verify-ca | verify-full (these two check the certificate, against trustedCA and the
+#                                # public authorities; as soon as one server uses them, PostgreSQL checks it for require and prefer too)
+
+auth:
+  type: local                    # local: accounts in pgAdmin | oidc: also company sign-in. The administrator always works
+  oidc:
+    name: company
+    displayName: Company sign-in
+    issuer: ""                   # https://keycloak.example.com/realms/main
+    clientId: pgadmin
+    existingSecret: ""           # key oidc-client-secret
+    scopes: openid email profile groups
+    usernameClaim: preferred_username
+    groupsClaim: groups
+    adminGroups: []              # members manage pgAdmin's accounts and servers
+    allowedGroups: []            # only members get in (add the administrators' groups too); empty: everybody whom the service knows
+
+persistence:
+  data: {storageClass: "", accessMode: ReadWriteOnce, size: 2Gi, existingClaim: ""}
+
+## Certificate authorities of your own, besides the public ones: for the sign-in service and for sslMode verify-ca and verify-full.
+trustedCA:
+  existingConfigMap: ""          # keys that end in .crt or .pem
+  openshift: false               # also those of OpenShift's cluster-wide proxy settings
+
+exposure:
+  type: auto                     # route on OpenShift, ingress elsewhere; or none
+  host: ""                       # required unless type is none
+  annotations: {}
+  tls:
+    enabled: true
+    termination: edge
+  ingress:
+    className: ""
+    tlsSecretName: ""
+
+networkPolicy:
+  enabled: true
+
+monitoring:
+  rules:
+    enabled: false               # alerts: down, disk almost full; from the cluster's own metrics, because pgAdmin has none
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+## restricted-v2 compatible; leave the IDs empty on OpenShift. Plain Kubernetes: fsGroup: 65532.
+podSecurityContext: {}
+containerSecurityContext:
+  readOnlyRootFilesystem: true
+
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

@@ -1,0 +1,64 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- $full := include "common.names.fullname" . }}
+{{- $db := eq .Values.database.mode "bundled" }}{{ $cache := and (eq .Values.executor "celery") (eq .Values.cache.mode "bundled") }}
+# Ports are numbers, not names: with a name, OpenShift 5.0's network let other ports of the pod through.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $full }}-api-server
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "api-server") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "api-server") | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - ports: [{port: 8080, protocol: TCP}]
+---
+# The parts that run workflows: only the web pages may read their logs.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $full }}-parts
+  labels: {{- include "common.labels.standard" (dict "context" $) | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $) | nindent 6 }}
+    matchExpressions:
+      - {key: app.kubernetes.io/component, operator: In, values: [scheduler, dag-processor, triggerer, worker, task, setup, cleanup]}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "api-server") | nindent 14 }}
+      ports: [{port: 8793, protocol: TCP}, {port: 8794, protocol: TCP}]
+{{- range $x := list (list $db "database" 5432 "TCP") (list $cache "cache" 6379 "TCP") (list .Values.monitoring.exporter.enabled "metrics" 9125 "UDP") }}
+{{- if index $x 0 }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $full }}-{{ index $x 1 }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" (index $x 1)) | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" (index $x 1)) | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {{- include "common.labels.selector" (dict "context" $) | nindent 14 }}
+            {{- if ne (index $x 1) "metrics" }}
+            matchExpressions:
+              {{- if eq (index $x 1) "database" }}
+              - {key: app.kubernetes.io/component, operator: NotIn, values: [task, worker]}
+              {{- else }}
+              - {key: app.kubernetes.io/component, operator: In, values: [scheduler, worker]}
+              {{- end }}
+            {{- end }}
+      ports: [{port: {{ index $x 2 }}, protocol: {{ index $x 3 }}}]
+    {{- if eq (index $x 1) "metrics" }}
+    - ports: [{port: 9102, protocol: TCP}]
+    {{- end }}
+{{- end }}
+{{- end }}
+{{- end }}

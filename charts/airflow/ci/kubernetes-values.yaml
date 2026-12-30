@@ -1,0 +1,21 @@
+# Tested profile: every task in a pod of its own, logs in S3, sign-in with your own service, external database.
+size: small
+executor: kubernetes
+exposure:
+  host: airflow.example.com
+auth:
+  type: oidc
+  oidc:
+    issuer: https://sso.example.com
+    existingSecret: airflow-oidc
+    adminGroups: [platform]
+objectStorage:
+  enabled: true
+  endpoint: https://s3.example.com
+  bucket: airflow
+  existingSecret: airflow-bucket
+database:
+  mode: external
+  external:
+    host: postgresql.example.com
+    existingSecret: airflow-db

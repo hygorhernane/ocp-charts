@@ -1,0 +1,71 @@
+{{- $full := include "common.names.fullname" . -}}{{- $m := .Values.monitoring -}}
+{{- if $m.serviceMonitor.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "web") | nindent 4 }}
+spec:
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "web") | nindent 6 }}
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: {{ $m.serviceMonitor.interval }}
+      authorization: {type: Bearer, credentials: {name: {{ include "mlf.secret" . }}, key: metrics-password}}
+{{- end }}
+{{- if $m.rules.enabled }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "web") | nindent 4 }}
+spec:
+  groups:
+    - name: {{ $full }}
+      rules:
+        - alert: MLflowDown
+          expr: {{ printf "kube_deployment_status_replicas_available{namespace=%q,deployment=%q} < 1" .Release.Namespace $full | quote }}
+          for: 5m
+          labels: {severity: critical}
+          annotations: {summary: "MLflow {{ $full }} does not answer"}
+        {{- if $m.serviceMonitor.enabled }}
+        - alert: MLflowManyErrors
+          expr: {{ printf "sum by (namespace, service) (rate(mlflow_http_request_total{namespace=%q,service=%q,status=~\"5..\"}[10m])) / sum by (namespace, service) (rate(mlflow_http_request_total{namespace=%q,service=%q}[10m])) > 0.05" .Release.Namespace $full .Release.Namespace $full | quote }}
+          for: 10m
+          labels: {severity: warning}
+          annotations: {summary: "MLflow {{ $full }}: more than 5% of the requests fail"}
+        {{- end }}
+        {{- if not .Values.objectStorage.enabled }}
+        - alert: MLflowFilesAlmostFull
+          expr: {{ printf "kubelet_volume_stats_available_bytes{namespace=%q,persistentvolumeclaim=\"%s-artifacts\"} / kubelet_volume_stats_capacity_bytes < 0.1" .Release.Namespace $full | quote }}
+          for: 15m
+          labels: {severity: warning}
+          annotations: {summary: "MLflow {{ $full }}: less than 10% of the volume for models and files is free"}
+        {{- end }}
+        {{- if eq .Values.database.mode "bundled" }}
+        - alert: MLflowDatabaseDown
+          expr: {{ printf "kube_statefulset_status_replicas_ready{namespace=%q,statefulset=\"%s-db\"} < 1" .Release.Namespace $full | quote }}
+          for: 5m
+          labels: {severity: critical}
+          annotations: {summary: "MLflow {{ $full }}: its database does not answer"}
+        - alert: MLflowDatabaseAlmostFull
+          expr: {{ printf "kubelet_volume_stats_available_bytes{namespace=%q,persistentvolumeclaim=\"data-%s-db-0\"} / kubelet_volume_stats_capacity_bytes < 0.1" .Release.Namespace $full | quote }}
+          for: 15m
+          labels: {severity: warning}
+          annotations: {summary: "MLflow {{ $full }}: less than 10% of the database's volume is free"}
+        {{- end }}
+{{- end }}
+{{- if $m.dashboards.enabled }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-dashboard
+  labels:
+    {{- include "common.labels.standard" (dict "context" $ "component" "web") | nindent 4 }}
+    {{- toYaml $m.dashboards.labels | nindent 4 }}
+data:
+  {{ $full }}.json: {{ .Files.Get "files/dashboard.json" | toJson }}
+{{- end }}

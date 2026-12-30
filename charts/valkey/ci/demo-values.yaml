@@ -1,0 +1,4 @@
+# Tested profile: demo (one server with example data).
+size: small
+demo:
+  enabled: true

@@ -1,0 +1,30 @@
+apiVersion: v2
+name: uptime-kuma
+description: Uptime Kuma, watches web pages, services and certificates and shows status pages, with monitors from the values and a demo. For OpenShift and any Kubernetes.
+type: application
+version: 0.1.0
+appVersion: "2.5.13"
+kubeVersion: ">=1.29.0-0"
+home: https://github.com/hygorhernane/ocp-charts/tree/main/charts/uptime-kuma
+icon: https://raw.githubusercontent.com/hygorhernane/ocp-charts/main/charts/uptime-kuma/icon.svg
+sources:
+  - https://github.com/hygorhernane/ocp-charts/tree/main/charts/uptime-kuma
+  - https://github.com/hygorhernane/ocp-images/tree/main/apps/uptime-kuma
+  - https://github.com/louislam/uptime-kuma
+maintainers:
+  - name: Hygor Hernane
+    url: https://github.com/hygorhernane
+keywords: [uptime-kuma, monitoring, status-page, availability, openshift]
+dependencies:
+  - name: common
+    version: 0.1.x
+    repository: file://../common
+annotations:
+  charts.openshift.io/name: Uptime Kuma
+  charts.openshift.io/provider: Hygor Hernane
+  charts.openshift.io/supportURL: https://github.com/hygorhernane/ocp-charts/issues
+  artifacthub.io/license: Apache-2.0
+  artifacthub.io/containsSecurityUpdates: "false"
+  artifacthub.io/changes: |
+    - kind: added
+      description: First version

@@ -1,0 +1,36 @@
+{{- $v := .Values -}}{{- $full := include "common.names.fullname" . -}}
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ $full }}-test
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "test") | nindent 4 }}
+  annotations:
+    helm.sh/hook: test
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  {{- include "spark.pod" . | nindent 2 }}
+  restartPolicy: Never
+  containers:
+    - name: test
+      {{- include "spark.container" . | nindent 6 }}
+      command: [python3, /scripts/test.py]
+      env:
+        {{- include "spark.env" . | nindent 8 }}
+        - {name: GATEWAY, value: {{ $full }}-gateway}
+        - {name: UI_USER, value: {{ $v.ui.user | quote }}}
+        - {name: WORKERS, value: {{ index (splitList " " (include "spark.workers" .)) 0 | quote }}}
+        - {name: CONNECT, value: {{ $v.connect.enabled | quote }}}
+        {{- if $v.tls.existingSecret }}
+        - {name: TLS_NAME, value: {{ $v.connect.exposure.host | quote }}}
+        {{- end }}
+      resources: {requests: {cpu: 250m, memory: 768Mi}, limits: {memory: 2Gi}}
+      volumeMounts:
+        {{- include "spark.mounts" . | nindent 8 }}
+        {{- if $v.connect.enabled }}
+        - {name: ca, mountPath: /ca, readOnly: true}
+        {{- end }}
+  volumes:
+    {{- include "spark.volumes" (dict "context" $ "keys" (list "auth-secret" "connect-token" "ui-password")) | nindent 4 }}
+    {{- if $v.connect.enabled }}
+    - {name: ca, secret: {secretName: {{ include "spark.tlsSecret" . }}, defaultMode: 0440, items: [{key: ca.crt, path: ca.crt}], optional: true}}
+    {{- end }}

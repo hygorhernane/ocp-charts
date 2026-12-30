@@ -1,0 +1,35 @@
+{{- $v := .Values -}}{{- $full := include "common.names.fullname" . -}}{{- $x := $v.exposure -}}{{- $type := include "common.exposure.type" . -}}
+{{- if eq $type "route" }}
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "web") | nindent 4 }}
+  annotations: {{- toYaml (merge (deepCopy $x.annotations) (dict "haproxy.router.openshift.io/timeout" "5m") (ternary (dict "haproxy.router.openshift.io/hsts_header" "max-age=31536000") (dict) $x.tls.enabled)) | nindent 4 }}
+spec:
+  host: {{ $x.host }}
+  to: {kind: Service, name: {{ $full }}}
+  port: {targetPort: http}
+  {{- if $x.tls.enabled }}
+  tls: {termination: {{ $x.tls.termination }}, insecureEdgeTerminationPolicy: Redirect}
+  {{- end }}
+{{- else if eq $type "ingress" }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "web") | nindent 4 }}
+  {{- with $x.annotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with $x.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  {{- if and $x.tls.enabled $x.ingress.tlsSecretName }}
+  tls: [{hosts: [{{ $x.host | quote }}], secretName: {{ $x.ingress.tlsSecretName }}}]
+  {{- end }}
+  rules:
+    - host: {{ $x.host | quote }}
+      http: {paths: [{path: /, pathType: Prefix, backend: {service: {name: {{ $full }}, port: {name: http}}}}]}
+{{- end }}

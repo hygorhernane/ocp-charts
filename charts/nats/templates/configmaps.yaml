@@ -1,0 +1,42 @@
+{{- include "nats.validate" . -}}
+{{- $full := include "common.names.fullname" . -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $) | nindent 4 }}
+data:
+  nats.json: {{ include "nats.config" . | quote }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-scripts
+  labels: {{- include "common.labels.standard" (dict "context" $) | nindent 4 }}
+data:
+  {{- (.Files.Glob "files/scripts/*").AsConfig | nindent 2 }}
+{{- if .Values.nats.streams }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-streams
+  labels: {{- include "common.labels.standard" (dict "context" $) | nindent 4 }}
+data:
+  {{- range $i, $s := .Values.nats.streams }}
+  {{- $o := merge (dict) (default dict $s.options) (dict "replicas" (include "nats.replicas" $)) }}
+  {{ printf "%03d" $i }}: |
+    {{ $s.user }}
+    {{ $s.name }}
+    {{- range $s.subjects }}
+    --subjects={{ . }}
+    {{- end }}
+    {{- range $k, $x := $o }}
+    {{- if kindIs "bool" $x }}
+    --{{ ternary "" "no-" $x }}{{ $k }}
+    {{- else }}
+    --{{ $k }}={{ if kindIs "float64" $x }}{{ $x | int64 }}{{ else }}{{ $x }}{{ end }}
+    {{- end }}
+    {{- end }}
+  {{- end }}
+{{- end }}

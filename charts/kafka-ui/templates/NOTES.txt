@@ -1,0 +1,31 @@
+{{- $full := include "common.names.fullname" . -}}{{- $ns := .Release.Namespace -}}{{- $v := .Values -}}
+Kafbat UI is being installed in namespace {{ $ns }}. The first start takes about half a minute.
+
+{{ if eq $v.exposure.type "none" -}}
+Page:        kubectl -n {{ $ns }} port-forward svc/{{ $full }} 8080     then http://localhost:8080
+{{- else -}}
+Page:        {{ ternary "https" "http" $v.exposure.tls.enabled }}://{{ $v.exposure.host }}
+{{- end }}
+{{- if eq $v.auth.type "local" }}
+User:        {{ $v.auth.local.user }}
+Password:    kubectl -n {{ $ns }} get secret {{ include "kui.secret" . }} -o jsonpath='{.data.password}' | base64 -d
+{{- else if eq $v.auth.type "oidc" }}
+Sign-in:     {{ $v.auth.oidc.displayName }}. Permit this address there: {{ ternary "https" "http" $v.exposure.tls.enabled }}://{{ $v.exposure.host }}/login/oauth2/code/{{ $v.auth.oidc.name }}
+{{- else }}
+Sign-in:     name and password of the directory {{ $v.auth.ldap.host }}
+{{- end }}
+
+Kafka clusters:
+{{- range (include "kui.clusters" . | fromJson).l }}
+  {{ .name }} ({{ .bootstrapServers }}), {{ if eq (toString (get . "readOnly")) "false" }}changes permitted{{ else }}read only{{ end }}
+{{- end }}
+
+Check:       helm test {{ .Release.Name }} -n {{ $ns }}
+{{- if $v.demo.enabled }}
+
+Demo: a small Kafka with the orders of a web shop. Look at Topics, shop.orders, Messages. Its data is gone when its pod stops.
+{{- end }}
+{{- if and (eq $v.auth.type "local") (not $v.auth.local.existingSecret) }}
+
+With Argo CD or another tool that only renders the chart, set auth.local.existingSecret: a generated password would change on every sync.
+{{- end }}

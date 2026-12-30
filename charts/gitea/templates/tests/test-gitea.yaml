@@ -1,0 +1,32 @@
+{{- $v := .Values -}}{{- $full := include "common.names.fullname" . -}}
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ $full }}-test
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "test") | nindent 4 }}
+  annotations:
+    helm.sh/hook: test
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  restartPolicy: Never
+  {{- include "gitea.pod" . | nindent 2 }}
+  containers:
+    - name: test
+      {{- include "gitea.container" . | nindent 6 }}
+      command: [bash, /scripts/test.sh]
+      env:
+        - {name: GITEA_HOST, value: {{ $full }}}
+        - {name: ADMIN_USER, value: {{ $v.gitea.admin.username | quote }}}
+        - {name: PUBLIC, value: {{ $v.gitea.publicAccess | quote }}}
+        - {name: DEMO, value: {{ $v.demo.enabled | quote }}}
+        - {name: SSH_SERVICE, value: {{ ternary (printf "%s-ssh" $full) "" $v.ssh.enabled | quote }}}
+        - {name: SSH_PORT, value: {{ $v.ssh.port | quote }}}
+      resources: {requests: {cpu: 20m, memory: 32Mi}, limits: {memory: 128Mi}}
+      volumeMounts:
+        - {name: tmp, mountPath: /tmp}
+        - {name: scripts, mountPath: /scripts, readOnly: true}
+        - {name: secrets, mountPath: /secrets, readOnly: true}
+  volumes:
+    - {name: tmp, emptyDir: {}}
+    - {name: scripts, configMap: {name: {{ $full }}-scripts}}
+    - {name: secrets, secret: {secretName: {{ include "gitea.secret" . }}, defaultMode: 0440, items: [{key: admin-password, path: admin-password}, {key: metrics-token, path: metrics-token}]}}

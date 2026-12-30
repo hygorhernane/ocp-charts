@@ -1,0 +1,6 @@
+# Tested profile: the smallest install.
+exposure:
+  host: metabase.example.com
+metabase:
+  admin:
+    email: admin@example.com

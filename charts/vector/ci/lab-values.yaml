@@ -1,0 +1,2 @@
+# Tested profile: one pod.
+persistence: {data: {size: 2Gi}}

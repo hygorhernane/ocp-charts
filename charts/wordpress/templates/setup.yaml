@@ -1,0 +1,30 @@
+{{- $full := include "common.names.fullname" . -}}
+{{- define "wordpress.setupPod" }}
+restartPolicy: Never
+{{ include "wordpress.pod" (dict "context" $) }}
+{{- with include "wordpress.initCa" . }}
+initContainers: {{- . | nindent 2 }}
+{{- end }}
+containers:
+  - name: setup
+    {{- include "wordpress.container" . | nindent 4 }}
+    command: [/usr/local/bin/wordpress-entrypoint, php, /scripts/setup.php]
+    env: {{- include "wordpress.env" . | nindent 6 }}
+    resources: {requests: {cpu: 250m, memory: 256Mi}, limits: {memory: 1Gi}}
+    volumeMounts: {{- include "wordpress.mounts" . | nindent 6 }}
+volumes: {{- include "wordpress.volumes" (dict "context" $ "admin" true) | nindent 2 }}
+{{- end }}
+{{- $spec := include "wordpress.setupPod" . }}
+# Installs or updates WordPress. The name changes with everything the Job runs with, so a change makes a new Job and no change keeps it.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $full | trunc 46 | trimSuffix "-" }}-setup-{{ printf "%s%s" $spec (include "wordpress.setupId" .) | sha256sum | trunc 8 }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "setup") | nindent 4 }}
+spec:
+  backoffLimit: 4
+  activeDeadlineSeconds: 1800
+  template:
+    metadata:
+      labels: {{- include "wordpress.podLabels" (dict "context" $ "component" "setup") | nindent 8 }}
+    spec: {{- $spec | nindent 6 }}

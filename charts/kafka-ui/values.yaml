@@ -1,0 +1,130 @@
+## Option names follow CONVENTIONS.md at the repository root.
+
+global:
+  imageRegistry: ""
+  imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+commonLabels: {}
+
+image:
+  registry: quay.io
+  repository: hygorhernane/kafka-ui
+  tag: "1.5.1-1"
+  digest: ""       # pin in production; wins over tag
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+demo:
+  enabled: false   # a small Kafka of its own with the orders of a web shop, one new every second
+  image:           # Red Hat's hardened Kafka
+    registry: registry.access.redhat.com
+    repository: hi/kafka
+    tag: "4.4"
+    digest: ""
+    pullPolicy: IfNotPresent
+
+kafka:
+  ## The Kafka clusters to show. The names of the Secrets are those that Strimzi and Streams for Apache Kafka make themselves.
+  ##   - name: production
+  ##     bootstrapServers: events-kafka-bootstrap:9093
+  ##     readOnly: true                        # the default; false: topics can be made, changed and deleted, messages sent
+  ##     tls:
+  ##       enabled: true
+  ##       caSecret: events-cluster-ca-cert    # key ca.crt; empty: a certificate of a public authority
+  ##     auth:
+  ##       type: scram-sha-512                 # none | scram-sha-512 | scram-sha-256 | plain | tls
+  ##       existingSecret: kafka-ui            # of a KafkaUser: key sasl.jaas.config, or for tls user.p12 and user.password
+  ##       username: ""                        # with a name here the Secret needs only the key password
+  ##     schemaRegistry: {url: "", username: "", existingSecret: ""}          # key password
+  ##     connect:
+  ##       - {name: files, url: "http://connect:8083", username: "", existingSecret: ""}
+  ##     masking: []                           # hide fields of messages: [{type: REPLACE, fields: [card], topicValuesPattern: "payments.*"}]
+  ##     config: {}                            # any other key that Kafbat UI knows for a cluster
+  clusters: []
+
+auth:
+  type: local                  # local: one account | oidc: company sign-in | ldap: a directory
+  ## What everybody who signs in with oidc or ldap may do, besides the groups below: none | read | admin
+  authenticated: none
+  local:
+    user: admin
+    existingSecret: ""         # key password; empty: generated and kept
+  oidc:
+    name: company              # part of the redirect address: https://<host>/login/oauth2/code/<name>
+    displayName: Company sign-in
+    issuer: ""                 # https://keycloak.example.com/realms/main
+    clientId: kafka-ui
+    existingSecret: ""         # key oidc-client-secret
+    scopes: [openid, profile, email]
+    usernameClaim: preferred_username
+    groupsClaim: groups
+    adminGroups: []            # members may do everything that the cluster's readOnly permits
+    readGroups: []             # members may look at everything, messages too
+  ldap:
+    host: ""
+    port: 636
+    security: ssl              # ssl | none
+    bindDn: ""                 # an account that may look people up
+    existingSecret: ""         # key ldap-password
+    userBase: ""               # ou=people,dc=example,dc=com
+    userFilter: "(&(objectClass=inetOrgPerson)(uid={0}))"
+    groupBase: ""              # ou=groups,dc=example,dc=com
+    groupFilter: "(member={0})"
+    adminGroups: []            # the groups' short names (cn)
+    readGroups: []
+  ## Roles of your own, as Kafbat UI writes them (rbac.roles)
+  roles: []
+
+ui:
+  timezone: UTC
+  config: {}                   # any setting of Kafbat UI, in the form of its configuration file
+  envFrom: []                  # more environment variables; config may use them as ${NAME}
+  javaOptions: ""
+
+resources: {}                  # empty: 250m and 512 MiB, at most 1 GiB
+
+trustedCA:                     # for the sign-in service, the directory, schema registry and Kafka Connect
+  existingConfigMap: ""        # keys that end in .crt or .pem
+  openshift: false             # also those of OpenShift's cluster-wide proxy settings
+
+exposure:
+  type: auto                     # route on OpenShift, ingress elsewhere; or none
+  host: ""                       # required unless type is none
+  annotations: {}
+  tls:
+    enabled: true
+    termination: edge
+  ingress:
+    className: ""
+    tlsSecretName: ""
+
+networkPolicy:
+  enabled: true
+
+monitoring:
+  serviceMonitor:
+    enabled: false               # needs the Prometheus Operator
+    interval: 60s
+  rules:
+    enabled: false               # alerts: page down, a cluster out of reach, partitions without enough copies
+    maxWaiting: 0                # also when more messages than this wait for a group of readers; 0: no such alert
+  dashboards:
+    enabled: false               # a Grafana dashboard in a ConfigMap, found by its label
+    labels: {grafana_dashboard: "1"}
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+## restricted-v2 compatible; leave the IDs empty on OpenShift. Plain Kubernetes: fsGroup: 65532.
+podSecurityContext: {}
+containerSecurityContext:
+  readOnlyRootFilesystem: true
+
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

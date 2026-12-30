@@ -1,0 +1,42 @@
+# Tested profile: two pods, every input, encryption, own changes, two outputs, a public address, monitoring.
+size: medium
+ha: {enabled: true}
+tls: {enabled: true}
+inputs:
+  splunk: {enabled: true}
+  syslog: {enabled: true}
+  otlp: {enabled: true}
+  fluent: {enabled: true}
+  datadog: {enabled: true}
+  vector: {enabled: true}
+processing:
+  program: |
+    .environment = "production"
+    if .level == "debug" { abort }
+masking:
+  emailAddresses: true
+  patterns: ['\b\d{3}\.\d{3}\.\d{3}-\d{2}\b']
+outputsSecret: vector-outputs
+outputs:
+  search:
+    type: http
+    uri: http://receiver.example.com:9999/events
+    auth: {strategy: basic, user: vector, password: "SECRET[outputs.receiver-password]"}
+    encoding: {codec: json}
+  archive:
+    type: aws_s3
+    bucket: "logs"
+    region: us-east-1
+    endpoint: https://s3.example.com
+    key_prefix: "day=%F/"
+    auth: {access_key_id: "SECRET[outputs.AWS_ACCESS_KEY_ID]", secret_access_key: "SECRET[outputs.AWS_SECRET_ACCESS_KEY]"}
+    encoding: {codec: json}
+    framing: {method: newline_delimited}
+    batch: {timeout_secs: 30}
+buffer: {maxSizeMiB: 512}
+persistence: {data: {size: 2Gi}}
+exposure: {type: auto, host: vector.example.com, tls: {termination: passthrough}}
+monitoring:
+  serviceMonitor: {enabled: true}
+  rules: {enabled: true}
+  dashboards: {enabled: true}

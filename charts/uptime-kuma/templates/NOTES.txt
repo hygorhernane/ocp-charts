@@ -1,0 +1,20 @@
+{{- $full := include "common.names.fullname" . -}}
+Uptime Kuma is being installed in namespace {{ .Release.Namespace }}. The first start takes about a minute.
+
+Web:        {{ include "kuma.url" . }}
+{{- if .Values.kuma.admin.existingSecret }}
+Sign in:    with the name and the password of the Secret {{ .Values.kuma.admin.existingSecret }}
+{{- else }}
+User:       {{ .Values.kuma.admin.user }}
+Password:   kubectl -n {{ .Release.Namespace }} get secret {{ $full }} -o jsonpath='{.data.admin-password}' | base64 -d
+{{- end }}
+{{- range .Values.kuma.statusPages }}
+Status:     {{ include "kuma.url" $ }}/status/{{ .slug }}
+{{- end }}
+{{- if .Values.demo.enabled }}
+Demo:       {{ include "kuma.url" . }}/status/demo   a small shop; "Payment" is broken on purpose
+{{- end }}
+
+Check:      helm test {{ .Release.Name }} -n {{ .Release.Namespace }}
+
+The services to watch must let Uptime Kuma in: their network policies need to allow pods with the label app.kubernetes.io/instance={{ .Release.Name }} of this namespace.

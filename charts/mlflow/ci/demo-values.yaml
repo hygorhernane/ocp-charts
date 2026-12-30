@@ -1,0 +1,5 @@
+# Tested profile: an experiment, a model and traces to look at.
+demo:
+  enabled: true
+exposure:
+  host: mlflow.example.com

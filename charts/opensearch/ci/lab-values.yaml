@@ -1,0 +1,4 @@
+# Tested profile: lab. One server.
+size: small
+exposure:
+  host: opensearch.example.com

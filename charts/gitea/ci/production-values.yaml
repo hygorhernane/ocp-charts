@@ -1,0 +1,40 @@
+# Tested profile: two pods, database, cache and bucket outside, company sign-in, monitoring.
+size: medium
+ha:
+  enabled: true
+exposure:
+  host: git.example.com
+persistence:
+  data:
+    accessMode: ReadWriteMany
+    storageClass: shared-files
+    size: 100Gi
+database:
+  mode: external
+  external:
+    host: postgresql.example.com
+    sslMode: require
+    existingSecret: gitea-db
+cache:
+  mode: external
+  external:
+    host: valkey.example.com
+    existingSecret: gitea-cache
+objectStorage:
+  enabled: true
+  endpoint: s3.example.com
+  bucket: gitea
+  existingSecret: gitea-bucket
+auth:
+  type: oidc
+  oidc:
+    issuer: https://sso.example.com
+    existingSecret: gitea-oidc
+    adminGroup: platform
+monitoring:
+  serviceMonitor:
+    enabled: true
+  rules:
+    enabled: true
+  dashboards:
+    enabled: true

@@ -15,7 +15,7 @@ permissions: any user ID, no capabilities, read-only root filesystem.
 ## Install
 
 ```sh
-helm install my-site oci://quay.io/hygorhernane/charts/plone --version 0.1.0 \
+helm install my-site plone --repo https://hygorhernane.github.io/ocp-charts --version 0.1.0 \
   --set exposure.host=portal.apps.example.com --set plone.admin.email=me@example.com \
   --set plone.siteTitle="Portal of our city" --set plone.language=pt-br
 kubectl get secret my-site-plone -o jsonpath='{.data.admin-password}' | base64 -d   # password of the user admin
@@ -47,8 +47,18 @@ Kubernetes also set `podSecurityContext.fsGroup=65532` and, for the Ingress, `ex
 All options: `values.yaml`, checked by `values.schema.json`. What you set in `plone.addons`, `plone.settings` and
 `plone.smtp` is applied on every `helm upgrade`, over changes made in Plone.
 
-**Add-ons and themes.** An add-on for the backend goes in an image `FROM` ours that installs it with `pip`. A theme or
-an add-on for the website needs your own Volto project, built into an image that answers on port 3000:
+**Add-ons and themes.** The backend image has no shell and no `pip`, so an add-on is installed in a build image and copied:
+
+```dockerfile
+FROM registry.access.redhat.com/hi/python:3.13-builder AS build
+USER 0
+COPY --from=quay.io/hygorhernane/plone:6.2.4 /opt/plone /opt/plone
+RUN python3 -m pip --python /opt/plone/bin/python install --no-cache-dir -c /opt/plone/requirements.lock my.addon
+FROM quay.io/hygorhernane/plone:6.2.4
+COPY --from=build /opt/plone /opt/plone
+```
+
+A theme or an add-on for the website needs your own Volto project, built into an image that answers on port 3000. Then:
 
 ```yaml
 image: {registry: registry.example.com, repository: portal/plone, tag: 6.2.4-1}

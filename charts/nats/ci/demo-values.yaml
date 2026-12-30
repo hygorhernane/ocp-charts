@@ -1,0 +1,4 @@
+# Tested profile: one server with example data and metrics.
+demo: {enabled: true}
+persistence: {data: {size: 1Gi}}
+monitoring: {exporter: {enabled: true}}

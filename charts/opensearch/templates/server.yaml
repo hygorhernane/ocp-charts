@@ -1,0 +1,144 @@
+{{- $v := .Values -}}{{- $full := include "common.names.fullname" . -}}
+{{- $n := int (include "opensearch.replicas" .) -}}
+{{- $p := get (dict "small" (list "500m" "2Gi" "3Gi" "1g") "medium" (list "1" "8Gi" "8Gi" "4g") "large" (list "4" "24Gi" "24Gi" "12g")) $v.size -}}
+{{- $heap := default (index $p 3) $v.opensearch.heap -}}
+{{- $sum := printf "%s%s%v" (include "opensearch.settings" .) ((.Files.Glob "files/scripts/*").AsConfig) $v.opensearch.jsonLogs | sha256sum -}}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "server") | nindent 4 }}
+spec:
+  replicas: {{ $n }}
+  serviceName: {{ $full }}-nodes
+  podManagementPolicy: Parallel      # they need each other to start; updates still go one by one
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "server") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "common.labels.standard" (dict "context" $ "component" "server") | nindent 8 }}
+      annotations:
+        checksum/settings: {{ $sum }}
+        {{- with $v.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- include "opensearch.pod" . | nindent 6 }}
+      {{- if gt $n 1 }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "server") | nindent 14 }}
+      {{- end }}
+      terminationGracePeriodSeconds: 120
+      initContainers:
+        # The only place in the server's pod with the key of the certificate authority.
+        - name: prepare
+          {{- include "opensearch.container" . | nindent 10 }}
+          command: [bash, /scripts/prepare.sh]
+          env: {{- include "opensearch.env" . | nindent 12 }}
+          resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 512Mi}}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+            - {name: config, mountPath: /config}
+            - {name: data, mountPath: /usr/share/opensearch/data}
+            - {name: settings, mountPath: /settings, readOnly: true}
+            - {name: scripts, mountPath: /scripts, readOnly: true}
+            - {name: ca-key, mountPath: /ca, readOnly: true}
+            {{- if $v.tls.http.existingSecret }}
+            - {name: http-cert, mountPath: /http-cert, readOnly: true}
+            {{- end }}
+            {{- if $v.backup.enabled }}
+            - {name: s3, mountPath: /s3, readOnly: true}
+            {{- end }}
+            {{- if include "opensearch.companyCa" . }}
+            - {name: company-ca, mountPath: /company-ca, readOnly: true}
+            {{- end }}
+      containers:
+        - name: opensearch
+          {{- include "opensearch.container" . | nindent 10 }}
+          command: [bash, /scripts/start.sh]
+          env:
+            {{- include "opensearch.env" . | nindent 12 }}
+            - {name: OPENSEARCH_JAVA_OPTS, value: "-Xms{{ $heap }} -Xmx{{ $heap }}"}
+          ports: [{name: https, containerPort: 9200}, {name: transport, containerPort: 9300}]
+          startupProbe: {httpGet: {path: /_plugins/_security/health, port: https, scheme: HTTPS}, periodSeconds: 5, timeoutSeconds: 5, failureThreshold: 120}
+          readinessProbe: {exec: {command: [bash, /scripts/ready.sh]}, periodSeconds: 10, timeoutSeconds: 10}
+          livenessProbe: {tcpSocket: {port: transport}, periodSeconds: 30, timeoutSeconds: 5, failureThreshold: 6}
+          resources:
+            {{- if $v.resources }}
+            {{- toYaml $v.resources | nindent 12 }}
+            {{- else }}
+            requests: {cpu: {{ index $p 0 | quote }}, memory: {{ index $p 1 }}}
+            limits: {memory: {{ index $p 2 }}}
+            {{- end }}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+            - {name: config, mountPath: /config}
+            - {name: data, mountPath: /usr/share/opensearch/data}
+            - {name: scripts, mountPath: /scripts, readOnly: true}
+            - {name: secrets, mountPath: /secrets, readOnly: true}
+            {{- include "opensearch.caMounts" . | nindent 12 }}
+      volumes:
+        - {name: tmp, emptyDir: {}}
+        - {name: config, emptyDir: {medium: Memory, sizeLimit: 16Mi}}      # holds private keys: never on a disk
+        - {name: settings, configMap: {name: {{ $full }}}}
+        - {name: scripts, configMap: {name: {{ $full }}-scripts}}
+        - {name: secrets, secret: {secretName: {{ include "opensearch.secret" . }}, defaultMode: 0440, items: [{key: monitor-password, path: monitor-password}]}}
+        - {name: ca-key, secret: {secretName: {{ include "opensearch.caSecret" . }}, defaultMode: 0440, items: [{key: ca.crt, path: ca.crt}, {key: ca.key, path: ca.key}]}}
+        {{- include "opensearch.caVolumes" (dict "context" $ "key" false) | nindent 8 }}
+        {{- if $v.backup.enabled }}
+        - {name: s3, secret: {secretName: {{ $v.objectStorage.existingSecret }}, defaultMode: 0440, items: [{key: {{ $v.objectStorage.accessKeyKey }}, path: access-key}, {key: {{ $v.objectStorage.secretKeyKey }}, path: secret-key}]}}
+        {{- end }}
+        {{- with include "opensearch.companyCa" . }}
+        - {{- . | nindent 10 }}
+        {{- end }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        labels: {{- include "common.labels.selector" (dict "context" $ "component" "server") | nindent 10 }}
+      spec:
+        accessModes: [{{ $v.persistence.data.accessMode }}]
+        {{- with $v.persistence.data.storageClass }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources: {requests: {storage: {{ $v.persistence.data.size }}}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "server") | nindent 4 }}
+  {{- with $v.service.annotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ $v.service.type }}
+  ports: [{name: https, port: {{ $v.service.port }}, targetPort: https, protocol: TCP}]
+  selector: {{- include "common.labels.selector" (dict "context" $ "component" "server") | nindent 4 }}
+---
+# The servers find each other by these names, also before they are ready.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}-nodes
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "nodes") | nindent 4 }}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  ports: [{name: https, port: 9200, targetPort: https}, {name: transport, port: 9300, targetPort: transport}]
+  selector: {{- include "common.labels.selector" (dict "context" $ "component" "server") | nindent 4 }}
+{{- if gt $n 1 }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "server") | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "server") | nindent 6 }}
+{{- end }}

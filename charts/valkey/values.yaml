@@ -1,0 +1,106 @@
+## Option names follow CONVENTIONS.md at the repository root.
+
+global:
+  imageRegistry: ""
+  imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+commonLabels: {}
+
+image:
+  registry: quay.io
+  repository: hygorhernane/valkey
+  tag: "9.2.2-3"
+  digest: ""       # pin in production; wins over tag
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+## small (160 MB of data) | medium (700 MB) | large (3 GB); explicit resources and valkey.maxMemory win.
+size: small
+resources: {}
+
+demo:
+  enabled: false   # example data (a small shop) to look around in; as secure as without it
+
+ha:
+  enabled: false   # a primary and replicas; Sentinel makes a replica the primary when the primary fails
+  ## Pods in total: 3, 5 or 7. More than half of them must be running for a takeover.
+  replicas: 3
+  ## How long the primary may be silent before the others replace it. With slow storage a server can hang for some
+  ## seconds: shorter means faster takeovers, but also needless ones.
+  downAfterSeconds: 10
+  failoverTimeoutSeconds: 60
+
+valkey:
+  ## Secret with the password. Empty: the chart generates one and keeps it.
+  existingSecret: ""
+  ## Its key. Bitnami's Redis chart calls it redis-password: name that Secret and key here to keep the password.
+  existingSecretKey: valkey-password
+  ## Most memory for data, for example 512mb. Empty: from size.
+  maxMemory: ""
+  ## What happens when it is full. noeviction: new writes are refused, nothing is lost.
+  ## For a pure cache: allkeys-lru.
+  maxMemoryPolicy: noeviction
+  ## Any other setting of valkey.conf by its own name, for example {timeout: 300, notify-keyspace-events: Ex}
+  config: {}
+
+tls:
+  enabled: false   # encrypts clients, replicas and Sentinel; the port stays 6379
+  ## Secret with tls.crt, tls.key and ca.crt (cert-manager makes one). Empty: the chart makes its own certificate.
+  existingSecret: ""
+  extraHosts: []   # further names for the chart's own certificate
+
+persistence:
+  data:
+    enabled: true  # false: a pure cache, empty after every restart (not with ha.enabled)
+    storageClass: ""
+    accessMode: ReadWriteOnce
+    size: 5Gi
+
+service:
+  type: ClusterIP  # LoadBalancer or NodePort to reach it from outside the cluster
+  port: 6379
+  annotations: {}
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+## restricted-v2 compatible; leave the IDs empty on OpenShift. Plain Kubernetes: fsGroup: 1001.
+podSecurityContext: {}
+containerSecurityContext:
+  readOnlyRootFilesystem: true
+
+networkPolicy:
+  enabled: true
+  ## Who may connect. Empty: every pod of the same namespace. Entries as in a NetworkPolicy, for example
+  ## [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: shop}}}]
+  from: []
+
+monitoring:
+  exporter:
+    enabled: false   # Prometheus metrics on port 9121
+    image:
+      registry: quay.io
+      repository: hygorhernane/redis-exporter
+      tag: "1.101.0-1"
+      digest: ""
+      pullPolicy: IfNotPresent
+    resources:
+      requests: {cpu: 10m, memory: 32Mi}
+      limits: {memory: 128Mi}
+  serviceMonitor:
+    enabled: false   # needs exporter.enabled and the Prometheus Operator
+    interval: 30s
+  rules:
+    enabled: false   # alerts: down, memory almost full, replica out of step, no primary
+  dashboards:
+    enabled: false   # a Grafana dashboard in a ConfigMap, found by its label
+    labels: {grafana_dashboard: "1"}
+
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

@@ -1,0 +1,17 @@
+# Tested profile: sign-in with your own service, builds in their own namespace, monitoring.
+size: medium
+exposure:
+  host: jenkins.example.com
+auth:
+  type: oidc
+  oidc:
+    issuer: https://sso.example.com
+    existingSecret: jenkins-oidc
+    adminGroups: [platform]
+agents:
+  namespace: builds
+trustedCA:
+  openshift: true
+monitoring:
+  metrics:
+    enabled: true

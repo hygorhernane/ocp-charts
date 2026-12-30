@@ -1,0 +1,32 @@
+{{- $full := include "common.names.fullname" . -}}{{- $ns := .Release.Namespace -}}{{- $v := .Values -}}{{- $w := splitList " " (include "spark.workers" .) -}}
+Spark is being installed in namespace {{ $ns }}: {{ index $w 0 }} worker(s) with {{ index $w 1 }} core(s) and {{ index $w 2 }} GiB each. The first start takes about a minute.
+
+{{ if eq $v.exposure.type "none" -}}
+Web pages:   kubectl -n {{ $ns }} port-forward svc/{{ $full }}-gateway 8080     then http://localhost:8080
+{{- else -}}
+Web pages:   {{ ternary "https" "http" $v.exposure.tls.enabled }}://{{ $v.exposure.host }}
+{{- end }}
+User:        {{ $v.ui.user }}
+Password:    kubectl -n {{ $ns }} get secret {{ include "spark.secret" . }} -o jsonpath='{.data.ui-password}' | base64 -d
+
+Check:       helm test {{ .Release.Name }} -n {{ $ns }}
+{{- if $v.connect.enabled }}
+
+Programs outside the cluster (pip install "pyspark-client=={{ .Chart.AppVersion }}"):
+  kubectl -n {{ $ns }} get secret {{ include "spark.tlsSecret" . }} -o jsonpath='{.data.ca\.crt}' | base64 -d > spark-ca.crt
+  export GRPC_DEFAULT_SSL_ROOTS_FILE_PATH=$PWD/spark-ca.crt
+{{- if $v.connect.exposure.host }}
+  Address: sc://{{ $v.connect.exposure.host }}:443/;use_ssl=true;token=<connect-token from the Secret {{ include "spark.secret" . }}>
+{{- else }}
+  Address inside the cluster: sc://{{ $full }}-gateway.{{ $ns }}.svc:15002/;use_ssl=true;token=<connect-token from the Secret {{ include "spark.secret" . }}>
+{{- end }}
+{{- end }}
+{{- if $v.demo.enabled }}
+
+Demo: a million sales of a coffee shop, added up by the cluster. Not for production.
+  kubectl -n {{ $ns }} logs -f -l app.kubernetes.io/instance={{ .Release.Name }},app.kubernetes.io/component=demo
+{{- end }}
+{{- if not $v.spark.existingSecret }}
+
+With Argo CD or another tool that only renders the chart, set spark.existingSecret and tls.existingSecret: generated values would change on every sync.
+{{- end }}

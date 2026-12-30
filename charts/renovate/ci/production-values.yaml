@@ -1,0 +1,31 @@
+# Tested profile: every project of the account, private registry, cache outside, own certificate authority, monitoring.
+size: medium
+schedule: "*/30 6-20 * * 1-5"
+timezone: Europe/Lisbon
+renovate:
+  platform: gitlab
+  endpoint: https://gitlab.example.com/api/v4/
+  existingSecret: renovate
+  autodiscover: true
+  autodiscoverFilter: ["platform/*"]
+  gitAuthor: Renovate <renovate@example.com>
+  config:
+    extends: ["config:recommended"]
+    hostRules:
+      - {matchHost: registry.example.com, username: reader, password: $(REGISTRY_PASSWORD)}
+  variables:
+    existingSecret: renovate-variables
+cache:
+  mode: external
+  external:
+    host: valkey.example.com
+    tls: true
+    existingSecret: renovate-cache
+trustedCA:
+  openshift: true
+monitoring:
+  rules:
+    enabled: true
+    hoursWithoutSuccess: 72
+  dashboards:
+    enabled: true

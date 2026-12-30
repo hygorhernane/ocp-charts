@@ -1,0 +1,9 @@
+# Tested profile: example database and dashboard.
+demo:
+  enabled: true
+exposure:
+  host: metabase.example.com
+metabase:
+  title: Example reports
+  admin:
+    email: admin@example.com

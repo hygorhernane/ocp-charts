@@ -1,0 +1,8 @@
+{"service":"shop","level":"info","message":"order paid","order":1042,"city":"Lisbon","customer":{"email":"ana@example.com","name":"Ana"}}
+{"service":"shop","level":"info","message":"order sent","order":1040,"city":"Porto"}
+{"service":"login","level":"warning","message":"wrong password for bob@example.com","attempts":3}
+{"service":"login","level":"debug","message":"signed in","user":"ana","session":{"token":"3f9c1d77aa","minutes":30}}
+{"service":"payments","level":"error","message":"card service refused: api_key=sk-example-123 is not valid","order":1043}
+{"service":"payments","level":"info","message":"request","headers":[{"authorization":"Bearer abc.def.ghi"},{"accept":"application/json"}]}
+{"service":"warehouse","level":"info","message":"stock low","product":"espresso beans","left":4}
+{"service":"warehouse","level":"error","message":"printer does not answer","printer":"label-2"}

@@ -1,0 +1,4 @@
+# Tested profile: one pod with example events, printed in its log.
+demo: {enabled: true}
+masking: {emailAddresses: true}
+persistence: {data: {size: 2Gi}}

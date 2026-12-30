@@ -6,7 +6,7 @@ Library chart shared by every chart in this repository. Add it as a dependency:
 dependencies:
   - name: common
     version: 0.x.x
-    repository: file://../common   # inside this repo; oci://quay.io/hygorhernane/charts outside
+    repository: file://../common   # inside this repo; the folder is not published on its own
 ```
 
 | Helper | What it does |

@@ -1,0 +1,78 @@
+{{- $v := .Values -}}{{- $full := include "common.names.fullname" . -}}
+{{- $w := splitList " " (include "spark.workers" .) -}}{{- $cores := index $w 1 | int -}}{{- $mem := index $w 2 | int -}}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $full }}-worker
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "worker") | nindent 4 }}
+spec:
+  replicas: {{ index $w 0 }}
+  podManagementPolicy: Parallel
+  serviceName: {{ $full }}-worker
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "worker") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "common.labels.standard" (dict "context" $ "component" "worker") | nindent 8 }}
+      annotations: {{- include "spark.annotations" . | nindent 8 }}
+    spec:
+      {{- include "spark.pod" . | nindent 6 }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "worker") | nindent 14 }}
+      terminationGracePeriodSeconds: 90
+      containers:
+        - name: worker
+          {{- include "spark.container" . | nindent 10 }}
+          command: [bash, /scripts/start.sh, worker]
+          env:
+            {{- include "spark.env" . | nindent 12 }}
+            - {name: CORES, value: {{ $cores | quote }}}
+            - {name: MEMORY, value: "{{ $mem }}g"}
+          {{- with $v.spark.envFrom }}
+          envFrom: {{- toYaml . | nindent 12 }}
+          {{- end }}
+          ports: [{name: http, containerPort: 8081}]
+          startupProbe: {tcpSocket: {port: http}, periodSeconds: 3, failureThreshold: 80}
+          readinessProbe: {httpGet: {path: /json/, port: http}, periodSeconds: 10, timeoutSeconds: 5}
+          livenessProbe: {tcpSocket: {port: http}, periodSeconds: 20, timeoutSeconds: 5, failureThreshold: 6}
+          # First hand over intermediate results to the other workers, then stop.
+          lifecycle: {preStop: {exec: {command: [bash, -c, "kill -PWR 1; sleep 20"]}}}
+          resources:
+            {{- if $v.workers.resources }}
+            {{- toYaml $v.workers.resources | nindent 12 }}
+            {{- else }}
+            requests: {cpu: {{ mul $cores 500 }}m, memory: {{ mul $mem 1024 }}Mi}
+            limits: {memory: {{ add (mul $mem 1331) 1024 }}Mi}
+            {{- end }}
+          volumeMounts:
+            {{- include "spark.mounts" . | nindent 12 }}
+            - {name: scratch, mountPath: /scratch}
+      volumes:
+        {{- include "spark.volumes" (dict "context" $ "keys" (list "auth-secret")) | nindent 8 }}
+        - {name: scratch, emptyDir: {sizeLimit: {{ $v.workers.scratch.size }}}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}-worker
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "worker") | nindent 4 }}
+spec:
+  clusterIP: None
+  ports: [{name: http, port: 8081, targetPort: http, protocol: TCP}]
+  selector: {{- include "common.labels.selector" (dict "context" $ "component" "worker") | nindent 4 }}
+{{- if gt (index $w 0 | int) 1 }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $full }}-worker
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "worker") | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "worker") | nindent 6 }}
+{{- end }}

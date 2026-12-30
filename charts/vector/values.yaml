@@ -1,0 +1,155 @@
+## Option names follow CONVENTIONS.md at the repository root.
+
+global:
+  imageRegistry: ""
+  imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+commonLabels: {}
+
+image:
+  registry: quay.io
+  repository: hygorhernane/vector
+  tag: "0.64.0-1"
+  digest: ""                     # pin in production; wins over tag
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+size: small                      # small, medium or large: memory and processors; explicit resources win
+resources: {}
+
+demo:
+  enabled: false                 # example events of a small shop, with secrets in them that arrive hidden
+
+ha:
+  enabled: false                 # several pods that share the work; each keeps its own waiting events on its own volume
+  replicas: 2
+
+## Where events come in. Everything that is off is also closed.
+inputs:
+  ## Secret with the keys http-password and splunk-token, as far as those inputs are on. Empty: generated and kept.
+  existingSecret: ""
+  http:
+    enabled: true                # JSON by HTTP on port 8080, with user and password
+    user: sender
+  splunk:
+    enabled: false               # the protocol of Splunk's HTTP Event Collector on port 8088, with a token
+  ## These protocols know no password. networkPolicy decides who may connect; tls.verifyClients asks for a certificate.
+  syslog:
+    enabled: false               # syslog by TCP on port 6514: network devices, Linux servers
+  otlp:
+    enabled: false               # logs, traces and metrics of OpenTelemetry on ports 4317 (gRPC) and 4318 (HTTP)
+  fluent:
+    enabled: false               # Fluentd and Fluent Bit, on port 24224
+  datadog:
+    enabled: false               # Datadog agents, on port 8282
+  vector:
+    enabled: false               # other Vectors, on port 6000
+
+processing:
+  ## Your own changes, in Vector's language VRL. Runs before the masking. "abort" throws an event away.
+  program: ""
+  # program: |
+  #   .environment = "production"
+  #   if .level == "debug" { abort }
+  inputs: []                     # further inputs, of your own from config.sources
+
+## Hides secrets before an event is stored or sent on.
+masking:
+  enabled: true
+  ## Names of fields, whole and in any case, at any depth.
+  fields: [password, passwd, pwd, secret, client_secret, token, access_token, refresh_token, id_token, api_key, apikey, api-key, x-api-key, private_key, authorization, cookie, set-cookie]
+  inText: true                   # also "password=abc" and "Authorization: Bearer abc" inside of texts
+  emailAddresses: false
+  patterns: []                   # further regular expressions, for example ['\b\d{3}\.\d{3}\.\d{3}-\d{2}\b']
+
+## Where events go: a name of your own and the settings of a Vector sink, https://vector.dev/docs/reference/configuration/sinks/
+## Empty: they are printed in the pod's own log. Write secrets as SECRET[outputs.<key>], a key of outputsSecret.
+outputs: {}
+# outputs:
+#   archive:
+#     type: aws_s3
+#     bucket: logs
+#     endpoint: https://s3.example.com
+#     auth: {access_key_id: "SECRET[outputs.s3-access-key]", secret_access_key: "SECRET[outputs.s3-secret-key]"}
+#     encoding: {codec: json}
+outputsSecret: ""                # Secret with the passwords and keys for the outputs
+
+## Every output has its own waiting room on the volume, for the time its receiver is away.
+buffer:
+  maxSizeMiB: 1024               # for each output, at least 256. All together must fit on the volume
+  whenFull: block                # block: senders must wait, nothing is lost. drop_newest: new events are thrown away
+
+config: {}                       # any other setting of Vector: sources, transforms, enrichment_tables ...
+
+trustedCA:
+  existingConfigMap: ""          # ConfigMap with ca-bundle.crt: the authorities the outputs trust, instead of the built-in list. Include the public ones if needed
+
+tls:
+  enabled: false                 # encrypts all inputs
+  ## Secret with tls.crt, tls.key and ca.crt (cert-manager makes one). Empty: the chart makes its own.
+  existingSecret: ""
+  extraHosts: []                 # further names for the chart's own certificate
+  verifyClients: false           # senders must show a certificate of the same authority
+
+persistence:
+  data:
+    enabled: true                # false: events that wait for an output are gone after a restart
+    storageClass: ""
+    accessMode: ReadWriteOnce
+    size: 5Gi
+
+service:
+  type: ClusterIP                # LoadBalancer or NodePort for senders outside the cluster; then also set networkPolicy.from
+  annotations: {}
+
+exposure:                        # a public address for the inputs http and splunk, never for the ones without a password
+  type: none                     # auto: route on OpenShift, ingress elsewhere
+  host: ""
+  annotations: {}
+  tls:
+    enabled: true
+    termination: edge
+  ingress:
+    className: ""
+    tlsSecretName: ""
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+## restricted-v2 compatible; leave the IDs empty on OpenShift. Plain Kubernetes: fsGroup: 1001.
+podSecurityContext: {}
+containerSecurityContext:
+  readOnlyRootFilesystem: true
+
+networkPolicy:
+  enabled: true
+  ## Who may send. Empty: every pod of the same namespace. Entries as in a NetworkPolicy, for example
+  ## [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: shop}}}, {ipBlock: {cidr: 10.1.0.0/16}}]
+  from: []
+
+monitoring:                      # Vector always counts what it does, on port 9598
+  serviceMonitor:
+    enabled: false               # needs the Prometheus Operator
+    interval: 30s
+  rules:
+    enabled: false               # alerts: down, an output stands still, a waiting room almost full, events lost
+  dashboards:
+    enabled: false               # a Grafana dashboard in a ConfigMap, found by its label
+    labels: {grafana_dashboard: "1"}
+
+test:                            # only for helm test
+  image:
+    registry: registry.access.redhat.com
+    repository: hi/python
+    tag: "3.13"
+    digest: ""
+    pullPolicy: IfNotPresent
+
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

@@ -1,0 +1,32 @@
+# Tested profile: three servers, backups, company sign-in, the API outside the cluster, monitoring.
+size: medium
+ha:
+  enabled: true
+exposure:
+  host: opensearch.example.com
+apiExposure:
+  enabled: true
+  host: opensearch-api.example.com
+  termination: passthrough
+auth:
+  type: oidc
+  oidc:
+    issuer: https://sso.example.com
+    existingSecret: opensearch-oidc
+    adminGroups: [platform]
+    readGroups: [developers]
+opensearch:
+  audit: true
+backup:
+  enabled: true
+objectStorage:
+  endpoint: https://s3.example.com
+  bucket: opensearch
+  existingSecret: opensearch-bucket
+monitoring:
+  serviceMonitor:
+    enabled: true
+  rules:
+    enabled: true
+  dashboards:
+    enabled: true

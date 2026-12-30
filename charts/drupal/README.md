@@ -13,7 +13,7 @@ policy with no extra permissions: any user ID, no capabilities, read-only root f
 ## Install
 
 ```sh
-helm install my-site oci://quay.io/hygorhernane/charts/drupal --version 0.1.0 \
+helm install my-site drupal --repo https://hygorhernane.github.io/ocp-charts --version 0.1.0 \
   --set exposure.host=www.example.com --set drupal.admin.email=me@example.com \
   --set drupal.siteName="Our city" --set drupal.language=pt-br
 kubectl get secret my-site-drupal -o jsonpath='{.data.admin-password}' | base64 -d   # password of the user admin

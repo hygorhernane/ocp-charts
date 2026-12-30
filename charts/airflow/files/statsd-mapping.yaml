@@ -1,0 +1,27 @@
+# Airflow puts names of workflows and tasks into the names of its metrics; here they become labels.
+mappings:
+  - {match: "airflow.dag.*.*.duration", name: airflow_task_duration, labels: {dag_id: $1, task_id: $2}}
+  - {match: "airflow.dag.*.*.queued_duration", name: airflow_task_queued_duration, labels: {dag_id: $1, task_id: $2}}
+  - {match: "airflow.dag.*.*.scheduled_duration", name: airflow_task_scheduled_duration, labels: {dag_id: $1, task_id: $2}}
+  - {match: "airflow.dagrun.duration.*.*", name: airflow_dagrun_duration, labels: {state: $1, dag_id: $2}}
+  - {match: "airflow.dagrun.schedule_delay.*", name: airflow_dagrun_schedule_delay, labels: {dag_id: $1}}
+  - {match: "airflow.dagrun.*.first_task_scheduling_delay", name: airflow_dagrun_first_task_scheduling_delay, labels: {dag_id: $1}}
+  - {match: "airflow.dagrun.*.first_task_start_delay", name: airflow_dagrun_first_task_start_delay, labels: {dag_id: $1}}
+  - {match: "airflow.dagrun.dependency-check.*", name: airflow_dagrun_dependency_check, labels: {dag_id: $1}}
+  - {match: "airflow.ti.start.*.*", name: airflow_task_started, labels: {dag_id: $1, task_id: $2}}
+  - {match: "airflow.ti.finish.*.*.*", name: airflow_task_finished, labels: {dag_id: $1, task_id: $2, state: $3}}
+  - {match: "airflow.pool.open_slots.*", name: airflow_pool_open_slots, labels: {pool: $1}}
+  - {match: "airflow.pool.queued_slots.*", name: airflow_pool_queued_slots, labels: {pool: $1}}
+  - {match: "airflow.pool.running_slots.*", name: airflow_pool_running_slots, labels: {pool: $1}}
+  - {match: "airflow.pool.scheduled_slots.*", name: airflow_pool_scheduled_slots, labels: {pool: $1}}
+  - {match: "airflow.pool.deferred_slots.*", name: airflow_pool_deferred_slots, labels: {pool: $1}}
+  - {match: "airflow.pool.starving_tasks.*", name: airflow_pool_starving_tasks, labels: {pool: $1}}
+  - {match: "airflow\\.operator_failures_(.*)", match_type: regex, name: airflow_operator_failures, labels: {operator: $1}}
+  - {match: "airflow\\.operator_successes_(.*)", match_type: regex, name: airflow_operator_successes, labels: {operator: $1}}
+  - {match: "airflow.dag_processing.last_duration.*.*", name: airflow_dag_file_seconds, labels: {bundle: $1, file: $2}}
+  - {match: "airflow.dag_processing.last_run.seconds_ago.*.*", name: airflow_dag_file_age_seconds, labels: {bundle: $1, file: $2}}
+  - {match: "airflow.dag_processing.last_duration.*", name: airflow_dag_file_seconds, labels: {bundle: "", file: $1}}
+  - {match: "airflow.dag_processing.last_run.seconds_ago.*", name: airflow_dag_file_age_seconds, labels: {bundle: "", file: $1}}
+  - {match: "airflow.dag_processing.last_num_of_db_queries.*", action: drop, name: dropped}
+  - {match: "airflow.triggers.running.*", name: airflow_triggers_running, labels: {host: $1}}
+  - {match: "airflow.triggerer.capacity_left.*", name: airflow_triggerer_capacity_left, labels: {host: $1}}

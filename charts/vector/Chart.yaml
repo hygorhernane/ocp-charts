@@ -1,0 +1,30 @@
+apiVersion: v2
+name: vector
+description: Vector as a central collector - takes logs from programs and devices, hides secrets in them, keeps them safe on disk and forwards them. For OpenShift and any Kubernetes.
+type: application
+version: 0.1.0
+appVersion: "0.64.0"
+kubeVersion: ">=1.29.0-0"
+home: https://github.com/hygorhernane/ocp-charts/tree/main/charts/vector
+icon: https://raw.githubusercontent.com/hygorhernane/ocp-charts/main/charts/vector/icon.svg
+sources:
+  - https://github.com/hygorhernane/ocp-charts/tree/main/charts/vector
+  - https://github.com/hygorhernane/ocp-images/tree/main/apps/vector
+  - https://github.com/vectordotdev/vector
+maintainers:
+  - name: Hygor Hernane
+    url: https://github.com/hygorhernane
+keywords: [vector, logs, syslog, opentelemetry, datadog, splunk, observability, openshift]
+dependencies:
+  - name: common
+    version: 0.1.x
+    repository: file://../common
+annotations:
+  charts.openshift.io/name: Vector
+  charts.openshift.io/provider: Hygor Hernane
+  charts.openshift.io/supportURL: https://github.com/hygorhernane/ocp-charts/issues
+  artifacthub.io/license: Apache-2.0
+  artifacthub.io/containsSecurityUpdates: "false"
+  artifacthub.io/changes: |
+    - kind: added
+      description: First version

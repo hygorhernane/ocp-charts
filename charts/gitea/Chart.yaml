@@ -1,0 +1,30 @@
+apiVersion: v2
+name: gitea
+description: Gitea, a light Git service with issues, reviews and packages, over HTTPS and SSH. For OpenShift and any Kubernetes.
+type: application
+version: 0.1.0
+appVersion: "28.5.0"
+kubeVersion: ">=1.29.0-0"
+home: https://github.com/hygorhernane/ocp-charts/tree/main/charts/gitea
+icon: https://raw.githubusercontent.com/hygorhernane/ocp-charts/main/charts/gitea/icon.svg
+sources:
+  - https://github.com/hygorhernane/ocp-charts/tree/main/charts/gitea
+  - https://github.com/hygorhernane/ocp-images/tree/main/apps/gitea
+  - https://github.com/go-gitea/gitea
+maintainers:
+  - name: Hygor Hernane
+    url: https://github.com/hygorhernane
+keywords: [gitea, git, code, devops, openshift]
+dependencies:
+  - name: common
+    version: 0.1.x
+    repository: file://../common
+annotations:
+  charts.openshift.io/name: Gitea
+  charts.openshift.io/provider: Hygor Hernane
+  charts.openshift.io/supportURL: https://github.com/hygorhernane/ocp-charts/issues
+  artifacthub.io/license: Apache-2.0
+  artifacthub.io/containsSecurityUpdates: "false"
+  artifacthub.io/changes: |
+    - kind: added
+      description: First version

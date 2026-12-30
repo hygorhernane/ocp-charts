@@ -1,0 +1,93 @@
+{{- $v := .Values -}}{{- $full := include "common.names.fullname" . -}}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $full }}-master
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "master") | nindent 4 }}
+spec:
+  replicas: 1
+  podManagementPolicy: Parallel      # so that a corrected setting also replaces a pod that never became ready
+  serviceName: {{ $full }}-master
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "master") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "common.labels.standard" (dict "context" $ "component" "master") | nindent 8 }}
+      annotations: {{- include "spark.annotations" . | nindent 8 }}
+    spec:
+      {{- include "spark.pod" . | nindent 6 }}
+      containers:
+        - name: master
+          {{- include "spark.container" . | nindent 10 }}
+          command: [bash, /scripts/start.sh, master]
+          env: {{- include "spark.env" . | nindent 12 }}
+          {{- with $v.spark.envFrom }}
+          envFrom: {{- toYaml . | nindent 12 }}
+          {{- end }}
+          ports: [{name: spark, containerPort: 7077}, {name: http, containerPort: 8080}]
+          startupProbe: {tcpSocket: {port: spark}, periodSeconds: 3, failureThreshold: 60}
+          readinessProbe: {httpGet: {path: /json/, port: http}, periodSeconds: 10, timeoutSeconds: 5}
+          livenessProbe: {tcpSocket: {port: spark}, periodSeconds: 20, timeoutSeconds: 5, failureThreshold: 6}
+          resources: {{- toYaml (default (dict "requests" (dict "cpu" "100m" "memory" "512Mi") "limits" (dict "memory" "1Gi")) $v.master.resources) | nindent 12 }}
+          volumeMounts:
+            {{- include "spark.mounts" . | nindent 12 }}
+            - {name: recovery, mountPath: /recovery}
+      volumes:
+        {{- include "spark.volumes" (dict "context" $ "keys" (list "auth-secret")) | nindent 8 }}
+        {{- if $v.persistence.master.enabled }}
+        - {name: recovery, persistentVolumeClaim: {claimName: {{ $full }}-master}}
+        {{- else }}
+        - {name: recovery, emptyDir: {}}
+        {{- end }}
+{{- if $v.persistence.master.enabled }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $full }}-master
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "master") | nindent 4 }}
+spec:
+  accessModes: [{{ $v.persistence.master.accessMode }}]
+  {{- with $v.persistence.master.storageClass }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources: {requests: {storage: {{ $v.persistence.master.size }}}}
+{{- end }}
+{{- if and $v.persistence.shared.enabled (not $v.persistence.shared.existingClaim) }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $full }}-shared
+  labels: {{- include "common.labels.standard" (dict "context" $) | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: [{{ $v.persistence.shared.accessMode }}]
+  {{- with $v.persistence.shared.storageClass }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources: {requests: {storage: {{ $v.persistence.shared.size }}}}
+{{- end }}
+---
+# Without an address of its own: the name leads straight to the pod, which is what Spark's parts expect of each other.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}-master
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "master") | nindent 4 }}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  ports: [{name: spark, port: 7077, targetPort: spark, protocol: TCP}]
+  selector: {{- include "common.labels.selector" (dict "context" $ "component" "master") | nindent 4 }}
+---
+# The pages and the numbers. With an address of its own, because nginx looks a name up only once, when it starts.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}-ui
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "master") | nindent 4 }}
+spec:
+  ports: [{name: http, port: 8080, targetPort: http, protocol: TCP}]
+  selector: {{- include "common.labels.selector" (dict "context" $ "component" "master") | nindent 4 }}

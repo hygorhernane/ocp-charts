@@ -1,0 +1,36 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- $v := .Values }}{{ $full := include "common.names.fullname" . }}
+# Ports are numbers, not names: with a name, OpenShift 5.0's network let other ports of the pod through.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $) | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $) | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    # The parts of the cluster talk to each other on changing ports, and so do your programs with them.
+    - from:
+        - podSelector:
+            matchLabels: {{- include "common.labels.selector" (dict "context" $) | nindent 14 }}
+        - podSelector:
+            matchLabels: {{ printf "{%s-client: \"true\"}" $full }}
+    {{- if $v.monitoring.serviceMonitor.enabled }}
+    - from: [{namespaceSelector: {matchExpressions: [{key: kubernetes.io/metadata.name, operator: In, values: {{ $v.monitoring.serviceMonitor.namespaces | toJson }}}]}}]
+      ports: [{port: 8080, protocol: TCP}, {port: 8081, protocol: TCP}]
+    {{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $full }}-gateway
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "gateway") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "gateway") | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - ports: [{port: 8080, protocol: TCP}{{ if $v.connect.enabled }}, {port: 15002, protocol: TCP}{{ end }}]
+{{- end }}

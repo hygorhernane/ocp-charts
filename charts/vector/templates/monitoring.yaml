@@ -1,0 +1,86 @@
+{{- $full := include "common.names.fullname" . -}}
+{{- if .Values.monitoring.serviceMonitor.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "server") | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "common.labels.selector" (dict "context" $ "component" "server") | nindent 6 }}
+      vector-service: pods
+  endpoints:
+    - port: metrics
+      interval: {{ .Values.monitoring.serviceMonitor.interval }}
+      metricRelabelings:            # the fine-grained time measurements are most of the numbers, and nobody looks at them
+        - {sourceLabels: [__name__], regex: "vector_.*_(bucket)", action: drop}
+{{- end }}
+{{- if .Values.monitoring.rules.enabled }}
+{{- $s := printf "namespace=%q,service=%q" .Release.Namespace (include "vec.headless" .) }}
+{{- $o := printf "%s,component_kind=\"sink\",component_id!=\"numbers\"" $s }}
+{{- $k := printf "namespace=%q,statefulset=%q" .Release.Namespace $full }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "server") | nindent 4 }}
+spec:
+  groups:
+    - name: {{ $full }}
+      rules:
+        - alert: VectorDown
+          expr: {{ printf "kube_statefulset_status_replicas_ready{%s} < 1" $k | quote }}
+          for: 3m
+          labels: {severity: critical}
+          annotations: {summary: "Vector {{ $full }}: no pod is running, senders cannot deliver their events"}
+        {{- if .Values.ha.enabled }}
+        - alert: VectorPodMissing
+          expr: {{ printf "kube_statefulset_status_replicas_ready{%s} < %s" $k (include "vec.replicas" .) | quote }}
+          for: 10m
+          labels: {severity: warning}
+          annotations: {summary: "Vector {{ $full }}: a pod is missing. Events that wait on its volume are sent when it is back"}
+        {{- end }}
+        {{- if .Values.outputs }}
+        - alert: VectorOutputStandsStill
+          expr: {{ printf "vector_buffer_size_events{%s} > 0 unless on (pod, component_id) sum by (pod, component_id) (rate(vector_component_sent_events_total{%s}[3m])) > 0" $o $o | quote }}
+          for: 5m
+          labels: {severity: warning}
+          annotations: {summary: "Vector {{ $full }}: the output {{ "{{ $labels.component_id }}" }} takes nothing, {{ "{{ $value }}" }} events are waiting in {{ "{{ $labels.pod }}" }}"}
+        - alert: VectorWaitingRoomAlmostFull
+          expr: {{ printf "vector_buffer_size_bytes{%s} / vector_buffer_max_size_bytes{%s} > 0.8" $o $o | quote }}
+          for: 5m
+          labels: {severity: critical}
+          annotations: {summary: "Vector {{ $full }}: the waiting room of the output {{ "{{ $labels.component_id }}" }} is more than 80% full in {{ "{{ $labels.pod }}" }}. {{ ternary "When it is full, senders must wait" "When it is full, new events are thrown away" (eq .Values.buffer.whenFull "block") }}"}
+        {{- end }}
+        - alert: VectorEventsLost
+          expr: {{ printf "sum by (pod, component_id) (increase(vector_component_discarded_events_total{%s,intentional=\"false\"}[10m])) > 0" $s | quote }}
+          labels: {severity: warning}
+          annotations: {summary: "Vector {{ $full }}: {{ "{{ $labels.component_id }}" }} in {{ "{{ $labels.pod }}" }} lost events. Its log says why"}
+        {{- if .Values.processing.program }}
+        - alert: VectorProgramFails
+          expr: {{ printf "sum by (pod) (increase(vector_component_errors_total{%s,component_id=\"own_changes\"}[10m])) > 0" $s | quote }}
+          labels: {severity: warning}
+          annotations: {summary: "Vector {{ $full }}: processing.program fails for some events. They are sent on unchanged, with their secrets hidden"}
+        {{- end }}
+        {{- if .Values.persistence.data.enabled }}
+        - alert: VectorVolumeAlmostFull
+          expr: {{ printf "kubelet_volume_stats_available_bytes{namespace=%q,persistentvolumeclaim=~\"data-%s-[0-9]+\"} / kubelet_volume_stats_capacity_bytes < 0.1" .Release.Namespace $full | quote }}
+          for: 5m
+          labels: {severity: warning}
+          annotations: {summary: "Vector {{ $full }}: less than 10% of the volume {{ "{{ $labels.persistentvolumeclaim }}" }} is free"}
+        {{- end }}
+{{- end }}
+{{- if .Values.monitoring.dashboards.enabled }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-dashboard
+  labels:
+    {{- include "common.labels.standard" (dict "context" $ "component" "server") | nindent 4 }}
+    {{- toYaml .Values.monitoring.dashboards.labels | nindent 4 }}
+data:
+  {{ $full }}.json: {{ .Files.Get "files/dashboard.json" | toJson }}
+{{- end }}

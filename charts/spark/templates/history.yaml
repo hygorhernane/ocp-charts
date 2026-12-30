@@ -1,0 +1,39 @@
+{{- $v := .Values -}}{{- $full := include "common.names.fullname" . -}}
+{{- if $v.history.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $full }}-history
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "history") | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "history") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "common.labels.standard" (dict "context" $ "component" "history") | nindent 8 }}
+      annotations: {{- include "spark.annotations" . | nindent 8 }}
+    spec:
+      {{- include "spark.pod" . | nindent 6 }}
+      containers:
+        - name: history
+          {{- include "spark.container" . | nindent 10 }}
+          command: [bash, /scripts/start.sh, history]
+          env: {{- include "spark.env" . | nindent 12 }}
+          ports: [{name: http, containerPort: 18080}]
+          startupProbe: {tcpSocket: {port: http}, periodSeconds: 3, failureThreshold: 60}
+          readinessProbe: {tcpSocket: {port: http}, periodSeconds: 10}
+          livenessProbe: {tcpSocket: {port: http}, periodSeconds: 20, timeoutSeconds: 5, failureThreshold: 6}
+          resources: {requests: {cpu: 50m, memory: 512Mi}, limits: {memory: 1280Mi}}
+          volumeMounts: {{- include "spark.mounts" . | nindent 12 }}
+      volumes: {{- include "spark.volumes" (dict "context" $ "keys" (list "auth-secret")) | nindent 8 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}-history
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "history") | nindent 4 }}
+spec:
+  ports: [{name: http, port: 18080, targetPort: http, protocol: TCP}]
+  selector: {{- include "common.labels.selector" (dict "context" $ "component" "history") | nindent 4 }}
+{{- end }}

@@ -1,0 +1,40 @@
+# Tested profile: several pods, database outside, plugins, e-mail, monitoring.
+size: medium
+ha:
+  enabled: true
+exposure:
+  host: wordpress.example.com
+persistence:
+  data:
+    accessMode: ReadWriteMany
+wordpress:
+  title: Example & Sons
+  timezone: Europe/Lisbon
+  admin:
+    email: admin@example.com
+  plugins: [wordpress-seo, contact-form-7]
+  options:
+    blogdescription: News from the harbour
+  smtp:
+    enabled: true
+    host: smtp.example.com
+    username: wordpress
+    existingSecret: wordpress-smtp
+    from: site@example.com
+database:
+  mode: external
+  external:
+    host: mariadb.example.com
+    existingSecret: wordpress-db
+    tls: true
+trustedCA:
+  existingConfigMap: company-ca
+monitoring:
+  exporter:
+    enabled: true
+  serviceMonitor:
+    enabled: true
+  rules:
+    enabled: true
+  dashboards:
+    enabled: true

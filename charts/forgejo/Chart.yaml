@@ -1,0 +1,30 @@
+apiVersion: v2
+name: forgejo
+description: Forgejo, a light Git service with issues, reviews and packages, over HTTPS and SSH. For OpenShift and any Kubernetes.
+type: application
+version: 0.1.0
+appVersion: "17.0.5"
+kubeVersion: ">=1.29.0-0"
+home: https://github.com/hygorhernane/ocp-charts/tree/main/charts/forgejo
+icon: https://raw.githubusercontent.com/hygorhernane/ocp-charts/main/charts/forgejo/icon.svg
+sources:
+  - https://github.com/hygorhernane/ocp-charts/tree/main/charts/forgejo
+  - https://github.com/hygorhernane/ocp-images/tree/main/apps/forgejo
+  - https://codeberg.org/forgejo/forgejo
+maintainers:
+  - name: Hygor Hernane
+    url: https://github.com/hygorhernane
+keywords: [forgejo, git, code, devops, openshift]
+dependencies:
+  - name: common
+    version: 0.1.x
+    repository: file://../common
+annotations:
+  charts.openshift.io/name: Forgejo
+  charts.openshift.io/provider: Hygor Hernane
+  charts.openshift.io/supportURL: https://github.com/hygorhernane/ocp-charts/issues
+  artifacthub.io/license: Apache-2.0
+  artifacthub.io/containsSecurityUpdates: "false"
+  artifacthub.io/changes: |
+    - kind: added
+      description: First version

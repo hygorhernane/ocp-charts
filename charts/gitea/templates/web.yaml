@@ -1,0 +1,167 @@
+{{- $v := .Values -}}{{- $full := include "common.names.fullname" . -}}{{- $n := int (include "gitea.replicas" .) -}}{{- $o := $v.auth.oidc -}}
+{{- $p := get (dict "small" (list "100m" "256Mi" "1Gi") "medium" (list "500m" "512Mi" "2Gi") "large" (list "2" "1Gi" "6Gi")) $v.size -}}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "web") | nindent 4 }}
+spec:
+  replicas: {{ $n }}
+  serviceName: {{ $full }}
+  podManagementPolicy: OrderedReady      # one after the other: the first one prepares the database
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "web") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "common.labels.standard" (dict "context" $ "component" "web") | nindent 8 }}
+      annotations:
+        checksum/settings: {{ printf "%s%s" (include "gitea.settings" .) (.Files.Get "files/scripts/setup.sh") | sha256sum }}
+        {{- with $v.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- include "gitea.pod" . | nindent 6 }}
+      {{- if gt $n 1 }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "web") | nindent 14 }}
+      {{- end }}
+      terminationGracePeriodSeconds: 60
+      initContainers:
+        - name: setup
+          {{- include "gitea.container" . | nindent 10 }}
+          command: [bash, /scripts/setup.sh]
+          env:
+            {{- include "gitea.env" . | nindent 12 }}
+            - {name: ADMIN_USER, value: {{ $v.gitea.admin.username | quote }}}
+            - {name: ADMIN_EMAIL, value: {{ $v.gitea.admin.email | quote }}}
+            {{- if eq $v.auth.type "oidc" }}
+            - {name: OIDC_NAME, value: {{ $o.name | quote }}}
+            - {name: OIDC_ISSUER, value: {{ $o.issuer | quote }}}
+            - {name: OIDC_CLIENT_ID, value: {{ $o.clientId | quote }}}
+            - {name: OIDC_SCOPES, value: {{ join " " $o.scopes | quote }}}
+            - {name: OIDC_GROUPS_CLAIM, value: {{ $o.groupsClaim | quote }}}
+            - {name: OIDC_ADMIN_GROUP, value: {{ $o.adminGroup | quote }}}
+            - {name: OIDC_ALLOWED_GROUP, value: {{ $o.allowedGroup | quote }}}
+            {{- end }}
+          resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {memory: 512Mi}}
+          volumeMounts:
+            {{- include "gitea.mounts" . | nindent 12 }}
+            - {name: settings, mountPath: /settings, readOnly: true}
+            {{- if and (ne $v.cache.mode "none") (include "gitea.cacheSecret" .) }}
+            - {name: cache, mountPath: /cache, readOnly: true}
+            {{- end }}
+            {{- if eq $v.auth.type "oidc" }}
+            - {name: oidc, mountPath: /oidc, readOnly: true}
+            {{- end }}
+            {{- if include "gitea.hasCa" . }}
+            - {name: ca-sources, mountPath: /ca-sources, readOnly: true}
+            {{- end }}
+      containers:
+        - name: gitea
+          {{- include "gitea.container" . | nindent 10 }}
+          env: {{- include "gitea.env" . | nindent 12 }}
+          ports: [{name: http, containerPort: 3000}{{ if $v.ssh.enabled }}, {name: ssh, containerPort: 2222}{{ end }}]
+          startupProbe: {httpGet: {path: /api/healthz, port: http}, periodSeconds: 3, timeoutSeconds: 5, failureThreshold: 100}
+          readinessProbe: {httpGet: {path: /api/healthz, port: http}, periodSeconds: 10, timeoutSeconds: 5}
+          livenessProbe: {tcpSocket: {port: http}, periodSeconds: 20, timeoutSeconds: 5, failureThreshold: 6}
+          resources:
+            {{- if $v.resources }}
+            {{- toYaml $v.resources | nindent 12 }}
+            {{- else }}
+            requests: {cpu: {{ index $p 0 | quote }}, memory: {{ index $p 1 }}}
+            limits: {memory: {{ index $p 2 }}}
+            {{- end }}
+          volumeMounts: {{- include "gitea.mounts" . | nindent 12 }}
+      volumes:
+        - {name: tmp, emptyDir: {}}
+        - {name: config, emptyDir: {medium: Memory, sizeLimit: 8Mi}}      # with the passwords in it: never on a disk
+        - {name: data, persistentVolumeClaim: {claimName: {{ default (printf "%s-data" $full) $v.persistence.data.existingClaim }}}}
+        - {name: settings, configMap: {name: {{ $full }}}}
+        - {name: scripts, configMap: {name: {{ $full }}-scripts}}
+        - name: secrets
+          projected:
+            defaultMode: 0440
+            sources:
+              - secret:
+                  name: {{ include "gitea.secret" . }}
+                  items: [{{ range $i, $k := list "admin-password" "secret-key" "internal-token" "jwt-secret" "lfs-jwt-secret" "metrics-token" }}{{ if $i }}, {{ end }}{key: {{ $k }}, path: {{ $k }}}{{ end }}]
+              - secret: {name: {{ include "gitea.dbSecret" . }}, items: [{key: db-password, path: db-password}]}
+        {{- if and (ne $v.cache.mode "none") (include "gitea.cacheSecret" .) }}
+        - {name: cache, secret: {secretName: {{ include "gitea.cacheSecret" . }}, defaultMode: 0440, items: [{key: cache-password, path: cache-password}]}}
+        {{- end }}
+        {{- if eq $v.auth.type "oidc" }}
+        - {name: oidc, secret: {secretName: {{ $o.existingSecret }}, defaultMode: 0440, items: [{key: oidc-client-secret, path: oidc-client-secret}]}}
+        {{- end }}
+        {{- if and $v.gitea.smtp.enabled $v.gitea.smtp.existingSecret }}
+        - {name: smtp, secret: {secretName: {{ $v.gitea.smtp.existingSecret }}, defaultMode: 0440, items: [{key: smtp-user, path: smtp-user}, {key: smtp-password, path: smtp-password}]}}
+        {{- end }}
+        {{- if $v.objectStorage.enabled }}
+        - {name: s3, secret: {secretName: {{ $v.objectStorage.existingSecret }}, defaultMode: 0440, items: [{key: {{ $v.objectStorage.accessKeyKey }}, path: access-key}, {key: {{ $v.objectStorage.secretKeyKey }}, path: secret-key}]}}
+        {{- end }}
+        {{- if include "gitea.hasCa" . }}
+        - name: ca-sources
+          projected:
+            sources:
+              {{- with $v.trustedCA.existingConfigMap }}
+              - configMap: {name: {{ . }}}
+              {{- end }}
+              {{- if $v.trustedCA.openshift }}
+              - configMap: {name: {{ $full }}-trusted-ca, items: [{key: ca-bundle.crt, path: openshift-cluster.crt}]}
+              {{- end }}
+        {{- end }}
+{{- if not $v.persistence.data.existingClaim }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $full }}-data
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "web") | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: [{{ $v.persistence.data.accessMode }}]
+  {{- with $v.persistence.data.storageClass }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources: {requests: {storage: {{ $v.persistence.data.size }}}}
+{{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "web") | nindent 4 }}
+spec:
+  ports: [{name: http, port: 3000, targetPort: http, protocol: TCP}]
+  selector: {{- include "common.labels.selector" (dict "context" $ "component" "web") | nindent 4 }}
+{{- if $v.ssh.enabled }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}-ssh
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "ssh") | nindent 4 }}
+  {{- with $v.ssh.annotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ $v.ssh.type }}
+  ports: [{name: ssh, port: {{ $v.ssh.port }}, targetPort: ssh, protocol: TCP{{ with $v.ssh.nodePort }}, nodePort: {{ . }}{{ end }}}]
+  selector: {{- include "common.labels.selector" (dict "context" $ "component" "web") | nindent 4 }}
+{{- end }}
+{{- if gt $n 1 }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "web") | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "web") | nindent 6 }}
+{{- end }}

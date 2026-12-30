@@ -1,0 +1,52 @@
+{{- $v := .Values -}}{{- $full := include "common.names.fullname" . -}}{{- $x := $v.exposure -}}{{- $type := include "common.exposure.type" . -}}{{- $oidc := include "mlf.oidc" . -}}
+{{- /* With the company sign-in, people go through it and programs go straight to MLflow, which asks them for an account. */}}
+{{- $doors := list (dict "name" $full "path" "/" "port" (ternary "sign-in" "http" (eq $oidc "true"))) -}}
+{{- if $oidc }}{{ range list "api" "v1" "gateway" }}{{ $doors = append $doors (dict "name" (printf "%s-%s" $full .) "path" (printf "/%s" .) "port" "http") }}{{ end }}{{ end -}}
+{{- if eq $type "route" }}
+{{- range $doors }}
+---
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: {{ .name }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "web") | nindent 4 }}
+  annotations: {{- toYaml (merge (deepCopy $x.annotations) (dict "haproxy.router.openshift.io/timeout" "10m") (ternary (dict "haproxy.router.openshift.io/hsts_header" "max-age=31536000") (dict) $x.tls.enabled)) | nindent 4 }}
+spec:
+  host: {{ $x.host }}
+  {{- if ne .path "/" }}
+  path: {{ .path }}
+  {{- end }}
+  to: {kind: Service, name: {{ $full }}}
+  port: {targetPort: {{ .port }}}
+  {{- if $x.tls.enabled }}
+  tls: {termination: {{ $x.tls.termination }}, insecureEdgeTerminationPolicy: Redirect}
+  {{- end }}
+{{- end }}
+{{- else if eq $type "ingress" }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "web") | nindent 4 }}
+  {{- with $x.annotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with $x.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  {{- if and $x.tls.enabled $x.ingress.tlsSecretName }}
+  tls:
+    - hosts: [{{ $x.host | quote }}]
+      secretName: {{ $x.ingress.tlsSecretName }}
+  {{- end }}
+  rules:
+    - host: {{ $x.host | quote }}
+      http:
+        paths:
+          {{- range $doors }}
+          - path: {{ .path }}
+            pathType: Prefix
+            backend: {service: {name: {{ $full }}, port: {name: {{ .port }}}}}
+          {{- end }}
+{{- end }}

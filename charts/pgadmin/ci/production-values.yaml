@@ -1,0 +1,22 @@
+# Tested profile: prepared servers, company sign-in, alerts.
+size: medium
+exposure:
+  host: pgadmin.example.com
+servers:
+  - name: Shop
+    group: Production
+    host: shop-db.shop.svc
+    database: shop
+    sslMode: verify-full
+auth:
+  type: oidc
+  oidc:
+    issuer: https://sso.example.com
+    existingSecret: pgadmin-oidc
+    adminGroups: [platform]
+    allowedGroups: [platform, developers]
+trustedCA:
+  existingConfigMap: company-ca
+monitoring:
+  rules:
+    enabled: true

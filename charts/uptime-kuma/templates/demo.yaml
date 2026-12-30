@@ -1,0 +1,38 @@
+{{- if .Values.demo.enabled }}
+{{- $full := include "common.names.fullname" . }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $full }}-demo
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "demo") | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "demo") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "common.labels.standard" (dict "context" $ "component" "demo") | nindent 8 }}
+      annotations:
+        checksum/script: {{ .Files.Get "files/scripts/demo.js" | sha256sum }}
+    spec:
+      {{- include "kuma.pod" . | nindent 6 }}
+      containers:
+        - name: shop
+          {{- include "kuma.container" . | nindent 10 }}
+          command: [node, /scripts/demo.js]
+          ports: [{name: http, containerPort: 8080}]
+          readinessProbe: {httpGet: {path: /, port: http}, periodSeconds: 5}
+          resources: {requests: {cpu: 10m, memory: 48Mi}, limits: {memory: 128Mi}}
+          volumeMounts: [{name: scripts, mountPath: /scripts, readOnly: true}]
+      volumes:
+        - {name: scripts, configMap: {name: {{ $full }}-scripts}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}-demo
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "demo") | nindent 4 }}
+spec:
+  ports: [{name: http, port: 8080, targetPort: http, protocol: TCP}]
+  selector: {{- include "common.labels.selector" (dict "context" $ "component" "demo") | nindent 4 }}
+{{- end }}

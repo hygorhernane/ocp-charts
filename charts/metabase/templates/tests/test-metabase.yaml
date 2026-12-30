@@ -1,0 +1,28 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ include "common.names.fullname" . }}-test
+  labels: {{- include "common.labels.selector" (dict "context" $ "component" "test") | nindent 4 }}
+  annotations:
+    helm.sh/hook: test
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  restartPolicy: Never
+  {{- include "metabase.pod" . | nindent 2 }}
+  containers:
+    - name: test
+      {{- include "metabase.container" (dict "context" $ "run" "test") | nindent 6 }}
+      env:
+        - {name: SERVICE_URL, value: "http://{{ include "common.names.fullname" . }}:3000"}
+        - {name: SITE_URL, value: {{ include "metabase.url" . | quote }}}
+      resources: {requests: {cpu: 50m, memory: 256Mi}, limits: {memory: 640Mi}}
+      volumeMounts:
+        - {name: tmp, mountPath: /tmp}
+        - {name: scripts, mountPath: /scripts, readOnly: true}
+        - {name: config, mountPath: /config, readOnly: true}
+        - {name: admin, mountPath: /secrets, readOnly: true}
+  volumes:
+    - {name: tmp, emptyDir: {}}
+    - {name: scripts, configMap: {name: {{ include "common.names.fullname" . }}-scripts}}
+    - {name: config, configMap: {name: {{ include "common.names.fullname" . }}}}
+    - {name: admin, secret: {secretName: {{ include "metabase.secret" . }}, defaultMode: 0440, items: [{key: admin-password, path: admin-password}]}}

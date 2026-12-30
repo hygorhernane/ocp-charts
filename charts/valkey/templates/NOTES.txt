@@ -1,0 +1,36 @@
+{{- $full := include "common.names.fullname" . -}}
+{{- $svc := printf "%s.%s.svc" $full .Release.Namespace -}}
+Valkey is being installed in namespace {{ .Release.Namespace }}.
+
+Address:  {{ $svc }}:{{ .Values.service.port }}{{ if .Values.ha.enabled }}   (always the primary){{ end }}
+{{- if .Values.ha.enabled }}
+Read only: {{ $full }}-replicas.{{ .Release.Namespace }}.svc:{{ .Values.service.port }}
+Sentinel: {{ $full }}-sentinel.{{ .Release.Namespace }}.svc:26379, name of the primary: primary
+{{- end }}
+Password: kubectl -n {{ .Release.Namespace }} get secret {{ include "valkey.secret" . }} -o jsonpath='{.data.{{ include "valkey.secretKey" . }}}' | base64 -d
+{{- if .Values.tls.enabled }}
+Encrypted: use rediss:// and the certificate ca.crt from the Secret {{ include "valkey.tlsSecret" . }}
+{{- end }}
+
+Check:    helm test {{ .Release.Name }} -n {{ .Release.Namespace }}
+{{- if .Values.demo.enabled }}
+
+Demo: a small shop is loaded (keys that start with demo:). Not for production. Look around:
+  kubectl -n {{ .Release.Namespace }} exec -it {{ $full }}-0 -c valkey -- sh -c '. /scripts/lib.sh; cli -h $SERVICE HGETALL demo:product:1'
+  the same with:  ZREVRANGE demo:bestsellers 0 -1 WITHSCORES  |  XRANGE demo:orders - +  |  GEODIST demo:stores Brasilia Lisbon km
+{{- end }}
+{{- if not .Values.persistence.data.enabled }}
+
+This is a pure cache: it is empty after every restart.
+{{- end }}
+{{- if .Values.networkPolicy.enabled }}
+{{- if not .Values.networkPolicy.from }}
+
+Only pods of this namespace may connect. For others, set networkPolicy.from.
+{{- end }}
+{{- end }}
+{{- if not .Values.valkey.existingSecret }}
+
+With Argo CD or another tool that only renders the chart, set valkey.existingSecret: a generated password would
+change on every sync.
+{{- end }}

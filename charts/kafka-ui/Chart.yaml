@@ -1,0 +1,30 @@
+apiVersion: v2
+name: kafka-ui
+description: "Web page for Apache Kafka clusters: topics, messages, consumers and schemas, with sign-in, roles and read-only by default. For OpenShift and any Kubernetes."
+type: application
+version: 0.1.0
+appVersion: "1.5.1"
+kubeVersion: ">=1.29.0-0"
+home: https://github.com/hygorhernane/ocp-charts/tree/main/charts/kafka-ui
+icon: https://raw.githubusercontent.com/hygorhernane/ocp-charts/main/charts/kafka-ui/icon.svg
+sources:
+  - https://github.com/hygorhernane/ocp-charts/tree/main/charts/kafka-ui
+  - https://github.com/hygorhernane/ocp-images/tree/main/apps/kafka-ui
+  - https://github.com/kafbat/kafka-ui
+maintainers:
+  - name: Hygor Hernane
+    url: https://github.com/hygorhernane
+keywords: [kafka, streaming, strimzi, messages, openshift]
+dependencies:
+  - name: common
+    version: 0.1.x
+    repository: file://../common
+annotations:
+  charts.openshift.io/name: Kafbat UI for Apache Kafka
+  charts.openshift.io/provider: Hygor Hernane
+  charts.openshift.io/supportURL: https://github.com/hygorhernane/ocp-charts/issues
+  artifacthub.io/license: Apache-2.0
+  artifacthub.io/containsSecurityUpdates: "false"
+  artifacthub.io/changes: |
+    - kind: added
+      description: First version

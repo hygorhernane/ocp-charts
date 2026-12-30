@@ -1,0 +1,136 @@
+## Option names follow CONVENTIONS.md at the repository root.
+
+global:
+  imageRegistry: ""
+  imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+commonLabels: {}
+
+image:
+  registry: quay.io
+  repository: hygorhernane/metabase
+  tag: "0.66.3-1"
+  digest: ""                     # pin in production; wins over tag
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+size: small                      # small, medium or large: memory and processors; explicit resources win
+resources: {}                    # with your own: at least 3Gi as the memory limit; Java takes 75% of it for data
+
+demo:
+  enabled: false                 # Metabase's example database and dashboard; as secure as without it
+
+ha:
+  enabled: false                 # several pods; they share everything through the database
+  replicas: 2
+
+metabase:
+  title: Metabase
+  language: en                   # for example pt_BR
+  timezone: UTC                  # of reports: Europe/Lisbon, America/Sao_Paulo ...
+  admin:                         # made at the first install, before anybody else can reach Metabase
+    email: ""                    # required
+    firstName: Site
+    lastName: Administrator
+  existingSecret: ""             # keys admin-password, encryption-key, session-key; empty: generated and kept
+  ## Closed doors. Open only what you need.
+  publicSharing: false           # people may make links that work without signing in
+  ai: false                      # the assistant, and the interface for AI programs (MCP), which can run SQL with the rights of its user
+  updateCheck: false             # asks Metabase's servers for new versions
+  ## Databases to ask questions of. Added by the setup job, and kept as written here. Metabase finds them again by their name.
+  databases: []
+  # - name: Sales
+  #   engine: postgres           # postgres, mysql, sqlserver, oracle, mongo, clickhouse ...
+  #   existingSecret: sales-db   # key password
+  #   details: {host: postgresql.example.com, port: 5432, dbname: sales, user: reader, ssl: true, ssl-mode: verify-full}
+  drivers: []                    # extra database drivers: {url: https://..., sha256: ...}
+  settings: {}                   # any setting of Metabase by its name, for example {start-of-week: monday, landing-page: /dashboard/1}
+  smtp:
+    enabled: false
+    host: ""
+    port: 587
+    security: starttls           # starttls | tls | ssl | none
+    username: ""
+    existingSecret: ""           # key smtp-password
+    from: ""
+
+auth:
+  type: local                    # local | ldap. Sign-in with OpenID Connect or SAML is part of Metabase's paid edition
+  ldap:
+    host: ""
+    port: 636
+    security: ssl                # ssl | starttls | none
+    bindDn: ""                   # an account that may look people up
+    existingSecret: ""           # key ldap-password
+    userBase: ""                 # ou=people,dc=example,dc=com
+    userFilter: "(&(objectClass=inetOrgPerson)(|(uid={login})(mail={login})))"
+    groupBase: ""
+    adminGroup: ""               # full name of the group whose members are administrators
+
+database:                        # Metabase's own: questions, dashboards, people
+  mode: bundled                  # bundled (one PostgreSQL pod) | external
+  name: metabase
+  user: metabase
+  external:
+    host: ""
+    port: 5432
+    sslMode: prefer              # disable | prefer | require | verify-full
+    existingSecret: ""           # key db-password
+  image:
+    registry: registry.access.redhat.com
+    repository: hi/postgresql
+    tag: "18"
+    digest: ""
+    pullPolicy: IfNotPresent
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {memory: 1Gi}
+
+trustedCA:
+  existingConfigMap: ""          # certificate authorities of your own, for databases, LDAP and mail; keys that end in .crt or .pem
+
+persistence:
+  database: {storageClass: "", accessMode: ReadWriteOnce, size: 8Gi}      # Metabase's own pods keep nothing
+
+exposure:
+  type: auto                     # route on OpenShift, ingress elsewhere; or none
+  host: ""                       # required unless type is none: used in e-mails and links
+  annotations: {}
+  tls:
+    enabled: true
+    termination: edge
+  ingress:
+    className: ""
+    tlsSecretName: ""
+
+networkPolicy:
+  enabled: true                  # only the web page is reachable; the database only from Metabase
+
+monitoring:
+  metrics:
+    enabled: false               # Metabase's own numbers for Prometheus, on port 9191
+  serviceMonitor:
+    enabled: false               # needs metrics.enabled and the Prometheus Operator
+    interval: 30s
+  rules:
+    enabled: false               # alerts: Metabase down, database down, disk almost full; from the cluster's own metrics
+  dashboards:
+    enabled: false               # a Grafana dashboard in a ConfigMap, found by its label; needs metrics.enabled
+    labels: {grafana_dashboard: "1"}
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+## restricted-v2 compatible; leave the IDs empty on OpenShift. Plain Kubernetes: fsGroup: 65532.
+podSecurityContext: {}
+containerSecurityContext:
+  readOnlyRootFilesystem: true
+
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

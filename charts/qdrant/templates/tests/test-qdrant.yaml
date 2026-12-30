@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ include "common.names.fullname" . }}-test
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "test") | nindent 4 }}
+  annotations:
+    helm.sh/hook: test
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  restartPolicy: Never
+  {{- include "qd.tools.pod" . | nindent 2 }}
+  containers:
+    - name: test
+      command: [python3, /scripts/test.py]
+      {{- include "qd.tools.container" . | nindent 6 }}

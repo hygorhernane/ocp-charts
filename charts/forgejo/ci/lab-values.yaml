@@ -1,0 +1,3 @@
+# Tested profile: lab. One pod, its own PostgreSQL.
+exposure:
+  host: git.example.com

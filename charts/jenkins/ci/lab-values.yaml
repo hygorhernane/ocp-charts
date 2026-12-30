@@ -1,0 +1,4 @@
+# Tested profile: lab.
+size: small
+exposure:
+  host: jenkins.example.com

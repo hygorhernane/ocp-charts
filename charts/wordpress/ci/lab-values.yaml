@@ -1,0 +1,6 @@
+# Tested profile: lab.
+exposure:
+  host: wordpress.example.com
+wordpress:
+  admin:
+    email: admin@example.com

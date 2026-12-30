@@ -1,0 +1,29 @@
+{{- include "kuma.validate" . -}}
+{{- $full := include "common.names.fullname" . -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $) | nindent 4 }}
+data:
+  kuma.json: |
+    {{- include "kuma.plan" . | nindent 4 }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-scripts
+  labels: {{- include "common.labels.standard" (dict "context" $) | nindent 4 }}
+data:
+  {{- (.Files.Glob "files/scripts/*").AsConfig | nindent 2 }}
+{{- if .Values.trustedCA.openshift }}
+---
+# OpenShift fills this in.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-trusted-ca
+  labels:
+    {{- include "common.labels.standard" (dict "context" $) | nindent 4 }}
+    config.openshift.io/inject-trusted-cabundle: "true"
+{{- end }}

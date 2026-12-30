@@ -1,0 +1,83 @@
+{{- $full := include "common.names.fullname" . -}}{{- $m := .Values.monitoring -}}{{- $db := eq .Values.database.mode "bundled" -}}
+{{- if $m.exporter.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}-metrics
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "metrics") | nindent 4 }}
+spec:
+  clusterIP: None
+  ports: [{name: metrics, port: 9113, targetPort: 9113, protocol: TCP}]
+  selector: {{- include "common.labels.selector" (dict "context" $ "component" "web") | nindent 4 }}
+{{- if $db }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}-db-metrics
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "metrics") | nindent 4 }}
+spec:
+  clusterIP: None
+  ports: [{name: metrics, port: 9104, targetPort: 9104, protocol: TCP}]
+  selector: {{- include "common.labels.selector" (dict "context" $ "component" "database") | nindent 4 }}
+{{- end }}
+{{- end }}
+{{- if $m.serviceMonitor.enabled }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "metrics") | nindent 4 }}
+spec:
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "metrics") | nindent 6 }}
+  endpoints: [{port: metrics, interval: {{ $m.serviceMonitor.interval }}}]
+{{- end }}
+{{- if $m.rules.enabled }}
+{{- $c := default (printf "%s-data" $full) .Values.persistence.data.existingClaim }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "metrics") | nindent 4 }}
+spec:
+  groups:
+    - name: {{ $full }}
+      rules:
+        - alert: WordPressDown
+          expr: {{ printf "kube_deployment_status_replicas_available{namespace=%q,deployment=%q} < 1" .Release.Namespace $full | quote }}
+          for: 5m
+          labels: {severity: critical}
+          annotations: {summary: "WordPress {{ $full }} does not answer"}
+        - alert: WordPressTasksStopped
+          expr: {{ printf "kube_deployment_status_replicas_available{namespace=%q,deployment=\"%s-cron\"} < 1" .Release.Namespace $full | quote }}
+          for: 30m
+          labels: {severity: warning}
+          annotations: {summary: "WordPress {{ $full }}: the background tasks don't run; planned posts are not published"}
+        {{- if $db }}
+        - alert: WordPressDatabaseDown
+          expr: {{ printf "kube_statefulset_status_replicas_ready{namespace=%q,statefulset=\"%s-db\"} < 1" .Release.Namespace $full | quote }}
+          for: 5m
+          labels: {severity: critical}
+          annotations: {summary: "WordPress {{ $full }}: the database does not answer"}
+        {{- end }}
+        - alert: WordPressDiskAlmostFull
+          expr: {{ printf "kubelet_volume_stats_available_bytes{namespace=%q,persistentvolumeclaim=~\"%s|data-%s-db-0\"} / kubelet_volume_stats_capacity_bytes < 0.1" .Release.Namespace $c $full | quote }}
+          for: 15m
+          labels: {severity: warning}
+          annotations: {summary: "WordPress {{ $full }}: less than 10% of the volume {{ "{{ $labels.persistentvolumeclaim }}" }} is free"}
+{{- end }}
+{{- if $m.dashboards.enabled }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-dashboard
+  labels:
+    {{- include "common.labels.standard" (dict "context" $ "component" "metrics") | nindent 4 }}
+    {{- toYaml $m.dashboards.labels | nindent 4 }}
+data:
+  {{ $full }}.json: {{ .Files.Get "files/dashboard.json" | toJson }}
+{{- end }}

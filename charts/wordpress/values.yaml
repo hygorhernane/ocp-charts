@@ -1,0 +1,162 @@
+## Option names follow CONVENTIONS.md at the repository root.
+
+global:
+  imageRegistry: ""
+  imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+commonLabels: {}
+
+## WordPress and PHP-FPM.
+image:
+  registry: quay.io
+  repository: hygorhernane/wordpress-fpm
+  tag: "7.2-2"
+  digest: ""                     # pin in production; wins over tag
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+size: small                      # small, medium or large: resources and number of PHP workers; explicit resources win
+resources: {}                    # the PHP container
+
+demo:
+  enabled: false                 # example pages, posts and pictures; as secure as without it
+
+ha:
+  enabled: false                 # several web pods; needs a ReadWriteMany volume
+  replicas: 2
+autoscaling:
+  enabled: false                 # needs a ReadWriteMany volume too
+  minReplicas: 2
+  maxReplicas: 6
+  targetCPUUtilizationPercentage: 75
+
+wordpress:
+  ## The next five are used once, at the first install.
+  title: My site
+  language: en_US                # for example pt_BR; other languages than en_US are downloaded from wordpress.org
+  timezone: UTC                  # Europe/Lisbon, America/Sao_Paulo ...
+  admin:
+    username: siteadmin          # not "admin": that is the first name attackers try
+    email: ""                    # required
+    existingSecret: ""           # key admin-password; empty: generated and kept
+  ## Closed doors. Open only what you need.
+  fileMods: false                # true: administrators may add and update plugins and themes on the web. false: only the lists below
+  xmlrpc: false                  # old remote interface, a favourite of attackers
+  comments: false                # new posts are open for comments
+  registration: false            # visitors can make an account
+  userListing: false             # strangers can read the authors' sign-in names (REST API, ?author=1)
+  ## Installed or updated at every change of these lists. Names from wordpress.org, name@version, or https addresses of .zip files.
+  plugins: []                    # they are also switched on
+  themes: []
+  activeTheme: ""                # empty: WordPress's own choice
+  options: {}                    # WordPress settings by name, for example {blogdescription: News, posts_per_page: "20"}
+  extraConfig: ""                # PHP lines for wp-config.php
+  smtp:
+    enabled: false
+    host: ""
+    port: 587
+    security: starttls           # starttls | ssl | none
+    username: ""
+    existingSecret: ""           # key smtp-password
+    from: ""                     # empty: the administrator's address
+  trustedProxies: []             # proxies in front of the router or ingress (addresses or networks), so that WordPress sees the visitor's address
+
+php:
+  uploadMaxSize: 64M
+  memoryLimit: 256M
+  maxChildren: 0                 # PHP workers per pod; 0: from size (10, 20, 40)
+
+nginx:
+  image:
+    registry: quay.io
+    repository: hygorhernane/nginx
+    tag: "1.30"
+    digest: ""
+    pullPolicy: IfNotPresent
+
+## How nginx gets WordPress's files. auto: straight from the image where the cluster can do that (OpenShift 4.20+, Kubernetes 1.35+), else a copy at start.
+codeVolume:
+  type: auto                     # auto | image | copy
+
+cron:
+  intervalSeconds: 60            # background tasks run in a pod of their own, not during visits
+
+database:
+  mode: bundled                  # bundled: a MariaDB pod | external: your own MariaDB or MySQL
+  name: wordpress
+  user: wordpress
+  tablePrefix: wp_
+  external:
+    host: ""
+    port: 3306
+    existingSecret: ""           # key db-password
+    tls: false                   # encrypted, and the certificate is checked against trustedCA and the public authorities
+  image:
+    registry: registry.access.redhat.com
+    repository: hi/mariadb
+    tag: "11.8"
+    digest: ""
+    pullPolicy: IfNotPresent
+  resources: {}
+
+trustedCA:
+  existingConfigMap: ""          # certificate authorities of your own; keys that end in .crt or .pem
+
+persistence:
+  data: {storageClass: "", accessMode: ReadWriteOnce, size: 10Gi, existingClaim: ""}      # pictures and files, plugins, themes
+  database: {storageClass: "", size: 8Gi}
+
+exposure:
+  type: auto                     # route on OpenShift, ingress elsewhere; or none
+  host: ""                       # required unless type is none: WordPress must know its public address
+  annotations: {}
+  tls:
+    enabled: true
+    termination: edge
+  ingress:
+    className: ""
+    tlsSecretName: ""
+
+networkPolicy:
+  enabled: true                  # only the web page is reachable; the database only from WordPress
+
+monitoring:
+  exporter:
+    enabled: false               # numbers of nginx (port 9113) and of the bundled MariaDB (port 9104) for Prometheus
+    image:
+      registry: quay.io
+      repository: hygorhernane/nginx-exporter
+      tag: "1.5.5-1"
+      digest: ""
+      pullPolicy: IfNotPresent
+    databaseImage:
+      registry: quay.io
+      repository: hygorhernane/mysqld-exporter
+      tag: "0.21.0-2"
+      digest: ""
+      pullPolicy: IfNotPresent
+  serviceMonitor:
+    enabled: false               # needs exporter.enabled and the Prometheus Operator
+    interval: 30s
+  rules:
+    enabled: false               # alerts: site down, background tasks stopped, database down, disk almost full; from the cluster's own metrics
+  dashboards:
+    enabled: false               # a Grafana dashboard in a ConfigMap, found by its label; needs exporter.enabled
+    labels: {grafana_dashboard: "1"}
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+## restricted-v2 compatible; leave the IDs empty on OpenShift. Plain Kubernetes: fsGroup: 65532.
+podSecurityContext: {}
+containerSecurityContext:
+  readOnlyRootFilesystem: true
+
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

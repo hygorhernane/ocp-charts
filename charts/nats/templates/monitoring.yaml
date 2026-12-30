@@ -1,0 +1,64 @@
+{{- $full := include "common.names.fullname" . -}}
+{{- if .Values.monitoring.serviceMonitor.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "server") | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "common.labels.selector" (dict "context" $ "component" "server") | nindent 6 }}
+      nats-service: pods
+  endpoints: [{port: metrics, interval: {{ .Values.monitoring.serviceMonitor.interval }}}]
+{{- end }}
+{{- if .Values.monitoring.rules.enabled }}
+{{- $s := printf "namespace=%q,service=%q" .Release.Namespace (include "nats.headless" .) }}
+{{- $k := printf "namespace=%q,statefulset=%q" .Release.Namespace $full }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "server") | nindent 4 }}
+spec:
+  groups:
+    - name: {{ $full }}
+      rules:
+        - alert: NatsDown
+          expr: {{ printf "kube_statefulset_status_replicas_ready{%s} < %d" $k (add1 (div (int (include "nats.replicas" .)) 2)) | quote }}
+          for: 2m
+          labels: {severity: critical}
+          annotations: {summary: "NATS {{ $full }}: too few servers are running to take messages"}
+        {{- if .Values.ha.enabled }}
+        - alert: NatsServerMissing
+          expr: {{ printf "kube_statefulset_status_replicas_ready{%s} < %s" $k (include "nats.replicas" .) | quote }}
+          for: 10m
+          labels: {severity: warning}
+          annotations: {summary: "NATS {{ $full }}: a server is missing or has not caught up"}
+        {{- end }}
+        {{- if .Values.nats.jetstream.enabled }}
+        - alert: NatsStorageAlmostFull
+          expr: {{ printf "nats_varz_jetstream_stats_storage{%s} / nats_varz_jetstream_config_max_storage{%s} > 0.85" $s $s | quote }}
+          for: 10m
+          labels: {severity: warning}
+          annotations: {summary: "NATS {{ $full }}: more than 85% of the storage for streams is in use in pod {{ "{{ $labels.pod }}" }}. When it is full, new messages are refused"}
+        {{- end }}
+        - alert: NatsSlowClients
+          expr: {{ printf "increase(nats_varz_slow_consumers{%s}[10m]) > 0" $s | quote }}
+          for: 10m
+          labels: {severity: warning}
+          annotations: {summary: "NATS {{ $full }}: clients read too slowly and were disconnected by pod {{ "{{ $labels.pod }}" }}"}
+{{- end }}
+{{- if .Values.monitoring.dashboards.enabled }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-dashboard
+  labels:
+    {{- include "common.labels.standard" (dict "context" $ "component" "server") | nindent 4 }}
+    {{- toYaml .Values.monitoring.dashboards.labels | nindent 4 }}
+data:
+  {{ $full }}.json: {{ .Files.Get "files/dashboard.json" | toJson }}
+{{- end }}

@@ -13,7 +13,7 @@ default `restricted-v2` policy with no extra permissions: any user ID, no capabi
 ## Install
 
 ```sh
-helm install my-glpi oci://quay.io/hygorhernane/charts/glpi --version 0.1.0 \
+helm install my-glpi glpi --repo https://hygorhernane.github.io/ocp-charts --version 0.1.0 \
   --set exposure.host=glpi.apps.example.com
 ```
 

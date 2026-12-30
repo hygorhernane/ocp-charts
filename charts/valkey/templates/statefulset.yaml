@@ -1,0 +1,158 @@
+{{- $full := include "common.names.fullname" . -}}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "server") | nindent 4 }}
+spec:
+  replicas: {{ include "valkey.replicas" . }}
+  serviceName: {{ include "valkey.headless" . }}
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "server") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "common.labels.standard" (dict "context" $ "component" "server") | nindent 8 }}
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmaps.yaml") . | sha256sum }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ include "common.names.serviceAccount" . }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- include "common.images.pullSecrets" . | nindent 6 }}
+      {{- include "common.security.pod" . | nindent 6 }}
+      terminationGracePeriodSeconds: 60
+      {{- if .Values.ha.enabled }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "server") | nindent 14 }}
+      {{- end }}
+      containers:
+        - name: valkey
+          image: {{ include "common.images.image" (dict "image" .Values.image "context" $) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- include "common.security.container" . | nindent 10 }}
+          command: [sh, /scripts/start.sh, valkey]
+          env: {{- include "valkey.env" . | nindent 12 }}
+          ports: [{name: valkey, containerPort: 6379}]
+          startupProbe: {exec: {command: [sh, /scripts/health.sh, live]}, periodSeconds: 3, timeoutSeconds: 5, failureThreshold: 60}
+          livenessProbe: {exec: {command: [sh, /scripts/health.sh, live]}, periodSeconds: 15, timeoutSeconds: 5, failureThreshold: 5}
+          readinessProbe: {exec: {command: [sh, /scripts/health.sh, ready]}, periodSeconds: 5, timeoutSeconds: 5}
+          lifecycle: {preStop: {exec: {command: [sh, /scripts/stop.sh]}}}
+          {{- include "common.resources" (dict "resources" .Values.resources "size" .Values.size) | nindent 10 }}
+          volumeMounts:
+            {{- include "valkey.mounts" . | nindent 12 }}
+            - {name: config, mountPath: /config, readOnly: true}
+            - {name: data, mountPath: /data}
+            - {name: run, mountPath: /run/valkey}
+            - {name: tmp, mountPath: /tmp}
+        {{- if .Values.ha.enabled }}
+        - name: sentinel
+          image: {{ include "common.images.image" (dict "image" .Values.image "context" $) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- include "common.security.container" . | nindent 10 }}
+          command: [sh, /scripts/start.sh, sentinel]
+          env:
+            {{- include "valkey.env" . | nindent 12 }}
+            - {name: DOWN_AFTER, value: {{ .Values.ha.downAfterSeconds | quote }}}
+            - {name: FAILOVER_TIMEOUT, value: {{ .Values.ha.failoverTimeoutSeconds | quote }}}
+          ports: [{name: sentinel, containerPort: 26379}]
+          startupProbe: {exec: {command: [sh, /scripts/health.sh, sentinel]}, periodSeconds: 3, timeoutSeconds: 5, failureThreshold: 60}
+          livenessProbe: {exec: {command: [sh, /scripts/health.sh, sentinel]}, periodSeconds: 20, timeoutSeconds: 5}
+          resources:
+            requests: {cpu: 20m, memory: 24Mi}
+            limits: {memory: 96Mi}
+          volumeMounts:
+            {{- include "valkey.mounts" . | nindent 12 }}
+            - {name: config, mountPath: /config, readOnly: true}
+            - {name: run, mountPath: /run/valkey}
+            - {name: tmp, mountPath: /tmp}
+        - name: role
+          image: {{ include "common.images.image" (dict "image" .Values.image "context" $) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- include "common.security.container" . | nindent 10 }}
+          command: [sh, /scripts/role.sh]
+          env: {{- include "valkey.env" . | nindent 12 }}
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 64Mi}
+          volumeMounts:
+            {{- include "valkey.mounts" . | nindent 12 }}
+            - {name: data, mountPath: /data}
+            - {name: api, mountPath: /var/run/api, readOnly: true}
+        {{- end }}
+        {{- with .Values.monitoring.exporter }}
+        {{- if .enabled }}
+        - name: exporter
+          image: {{ include "common.images.image" (dict "image" .image "context" $) }}
+          imagePullPolicy: {{ .image.pullPolicy }}
+          {{- include "common.security.container" $ | nindent 10 }}
+          env:
+            - {name: REDIS_ADDR, value: {{ ternary "rediss" "redis" $.Values.tls.enabled }}://localhost:6379}
+            - {name: REDIS_PASSWORD, valueFrom: {secretKeyRef: {name: {{ include "valkey.secret" $ }}, key: {{ include "valkey.secretKey" $ }}}}}
+            {{- if $.Values.tls.enabled }}
+            - {name: REDIS_EXPORTER_TLS_CA_CERT_FILE, value: /tls/ca.crt}
+            {{- end }}
+          ports: [{name: metrics, containerPort: 9121}]
+          livenessProbe: {httpGet: {path: /health, port: metrics}, periodSeconds: 20}
+          readinessProbe: {httpGet: {path: /health, port: metrics}, periodSeconds: 10}
+          resources: {{- toYaml .resources | nindent 12 }}
+          {{- if $.Values.tls.enabled }}
+          volumeMounts: [{name: tls, mountPath: /tls, readOnly: true}]
+          {{- end }}
+        {{- end }}
+        {{- end }}
+      volumes:
+        {{- include "valkey.volumes" . | nindent 8 }}
+        - {name: config, configMap: {name: {{ $full }}}}
+        - {name: run, emptyDir: {medium: Memory, sizeLimit: 4Mi}}   # the configuration with the password: never on disk
+        - {name: tmp, emptyDir: {}}
+        {{- if .Values.ha.enabled }}
+        - name: api
+          projected:
+            sources:
+              - serviceAccountToken: {path: token, expirationSeconds: 3607}
+              - configMap: {name: kube-root-ca.crt, items: [{key: ca.crt, path: ca.crt}]}
+        {{- end }}
+        {{- if not .Values.persistence.data.enabled }}
+        - {name: data, emptyDir: {}}
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity: {{- toYaml . | nindent 8 }}
+      {{- end }}
+  {{- if .Values.persistence.data.enabled }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        labels: {{- include "common.labels.selector" (dict "context" $ "component" "server") | nindent 10 }}
+      spec:
+        accessModes: [{{ .Values.persistence.data.accessMode }}]
+        {{- with .Values.persistence.data.storageClass }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources: {requests: {storage: {{ .Values.persistence.data.size }}}}
+  {{- end }}
+{{- if .Values.ha.enabled }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "server") | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "server") | nindent 6 }}
+{{- end }}

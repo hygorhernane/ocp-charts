@@ -1,0 +1,133 @@
+{{- $full := include "common.names.fullname" . -}}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "server") | nindent 4 }}
+spec:
+  replicas: {{ include "nats.replicas" . }}
+  serviceName: {{ include "nats.headless" . }}
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "server") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "common.labels.standard" (dict "context" $ "component" "server") | nindent 8 }}
+      annotations:
+        checksum/config: {{ printf "%s%s" (include "nats.config" .) (.Files.Get "files/scripts/start.sh") | sha256sum }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ include "common.names.serviceAccount" . }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- include "common.images.pullSecrets" . | nindent 6 }}
+      {{- include "common.security.pod" . | nindent 6 }}
+      terminationGracePeriodSeconds: {{ ternary 75 30 .Values.ha.enabled }}
+      {{- if .Values.ha.enabled }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "server") | nindent 14 }}
+      {{- end }}
+      containers:
+        - name: nats
+          image: {{ include "common.images.image" (dict "image" .Values.image "context" $) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- include "common.security.container" . | nindent 10 }}
+          command: [bash, /scripts/start.sh]
+          env:
+            - {name: HA, value: {{ .Values.ha.enabled | quote }}}
+            - {name: PERSISTENT, value: {{ .Values.persistence.data.enabled | quote }}}
+            - {name: JETSTREAM, value: {{ .Values.nats.jetstream.enabled | quote }}}
+            - {name: SIZE, value: {{ .Values.persistence.data.size | quote }}}
+            - {name: MAX_STORAGE, value: {{ .Values.nats.jetstream.maxStorage | quote }}}
+            - {name: MAX_MEMORY, value: {{ .Values.nats.jetstream.maxMemory | quote }}}
+          ports:
+            - {name: nats, containerPort: 4222}
+            - {name: monitor, containerPort: 8222}
+            {{- if .Values.ha.enabled }}
+            - {name: cluster, containerPort: 6222}
+            {{- end }}
+            {{- if .Values.nats.websocket.enabled }}
+            - {name: websocket, containerPort: 8080}
+            {{- end }}
+          # Ready at first only when all streams have caught up, so that an update never takes two copies away at a time.
+          startupProbe: {httpGet: {path: /healthz, port: monitor}, periodSeconds: 3, timeoutSeconds: 5, failureThreshold: 200}
+          readinessProbe: {httpGet: {path: "/healthz?js-server-only=true", port: monitor}, periodSeconds: 5, timeoutSeconds: 5}
+          livenessProbe: {httpGet: {path: "/healthz?js-enabled-only=true", port: monitor}, periodSeconds: 20, timeoutSeconds: 5, failureThreshold: 5}
+          {{- if .Values.ha.enabled }}
+          # Leaves politely: hands over its streams, then asks the clients one by one to use another server.
+          lifecycle: {preStop: {exec: {command: [nats-server, --signal, ldm=/run/nats/nats.pid]}}}
+          {{- end }}
+          {{- include "common.resources" (dict "resources" .Values.resources "size" .Values.size) | nindent 10 }}
+          volumeMounts:
+            - {name: scripts, mountPath: /scripts, readOnly: true}
+            - {name: config, mountPath: /config, readOnly: true}
+            - {name: secrets, mountPath: /secrets, readOnly: true}
+            - {name: data, mountPath: /data}
+            - {name: run, mountPath: /run/nats}
+            - {name: tmp, mountPath: /tmp}
+            {{- if include "nats.certs" . }}
+            - {name: tls, mountPath: /tls, readOnly: true}
+            {{- end }}
+        {{- with .Values.monitoring.exporter }}
+        {{- if .enabled }}
+        - name: exporter
+          image: {{ include "common.images.image" (dict "image" .image "context" $) }}
+          imagePullPolicy: {{ .image.pullPolicy }}
+          {{- include "common.security.container" $ | nindent 10 }}
+          args: [-varz, -connz, -routez, -healthz, {{ if $.Values.nats.jetstream.enabled }}-jsz=all, {{ end }}-prefix=nats, -use_internal_server_name, "http://127.0.0.1:8222"]
+          ports: [{name: metrics, containerPort: 7777}]
+          readinessProbe: {tcpSocket: {port: metrics}, periodSeconds: 10}
+          resources: {{- toYaml .resources | nindent 12 }}
+        {{- end }}
+        {{- end }}
+      volumes:
+        - {name: scripts, configMap: {name: {{ $full }}-scripts}}
+        - {name: config, configMap: {name: {{ $full }}}}
+        - {name: secrets, secret: {secretName: {{ include "nats.secret" . }}}}
+        - {name: run, emptyDir: {medium: Memory, sizeLimit: 4Mi}}   # the settings with the passwords: never on disk
+        - {name: tmp, emptyDir: {}}
+        {{- if include "nats.certs" . }}
+        - {name: tls, secret: {secretName: {{ include "nats.tlsSecret" . }}}}
+        {{- end }}
+        {{- if not .Values.persistence.data.enabled }}
+        - {name: data, emptyDir: {}}
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity: {{- toYaml . | nindent 8 }}
+      {{- end }}
+  {{- if .Values.persistence.data.enabled }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        labels: {{- include "common.labels.selector" (dict "context" $ "component" "server") | nindent 10 }}
+      spec:
+        accessModes: [{{ .Values.persistence.data.accessMode }}]
+        {{- with .Values.persistence.data.storageClass }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources: {requests: {storage: {{ .Values.persistence.data.size }}}}
+  {{- end }}
+{{- if .Values.ha.enabled }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "server") | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "server") | nindent 6 }}
+{{- end }}

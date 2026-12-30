@@ -1,0 +1,32 @@
+{{- $full := include "common.names.fullname" . -}}
+OpenSearch is being installed in namespace {{ .Release.Namespace }}. The first start takes about two minutes.
+{{ if .Values.dashboards.enabled }}
+Dashboards: {{ include "opensearch.url" . }}
+{{- end }}
+API:        https://{{ include "opensearch.host" . }}:{{ .Values.service.port }}
+{{- if .Values.apiExposure.enabled }} and https://{{ .Values.apiExposure.host }}{{ end }}
+User:       admin
+Password:   kubectl -n {{ .Release.Namespace }} get secret {{ include "opensearch.secret" . }} -o jsonpath='{.data.admin-password}' | base64 -d
+Trust:      programs need the certificate authority: ConfigMap {{ $full }}-ca, key ca.crt
+{{- if eq .Values.auth.type "oidc" }}
+Sign-in:    {{ .Values.auth.oidc.issuer }}; its redirect address must be {{ include "opensearch.url" . }}/auth/openid/login
+{{- end }}
+
+Check:      helm test {{ .Release.Name }} -n {{ .Release.Namespace }}
+{{- if .Values.demo.enabled }}
+
+Demo: open Dashboards, menu, Dashboards, "[eCommerce] Revenue Dashboard". Not for production.
+{{- end }}
+{{- if not .Values.ha.enabled }}
+
+This is one server: an update or a failure of its node means a break. ha.enabled=true makes three, with copies of all data.
+{{- end }}
+{{- if not .Values.backup.enabled }}
+
+There are no backups yet: set backup.enabled and objectStorage.*.
+{{- end }}
+{{- if not (and .Values.opensearch.existingSecret .Values.tls.existingSecret) }}
+
+With Argo CD or another tool that only renders the chart, set opensearch.existingSecret and tls.existingSecret: generated
+values would change on every sync.
+{{- end }}

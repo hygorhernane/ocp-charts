@@ -1,0 +1,37 @@
+{{- include "kui.validate" . -}}
+{{- $full := include "common.names.fullname" . -}}{{- $v := .Values -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $) | nindent 4 }}
+data:
+  config.yaml: |
+    # Passwords are only named here, as ${NAME}; they come from Secrets.
+    {{- include "kui.config" . | nindent 4 }}
+  {{- range $path, $_ := .Files.Glob "files/java/*" }}
+  {{ base $path }}: {{ $.Files.Get $path | toJson }}
+  {{- end }}
+{{- if eq $v.auth.type "local" }}{{ if not $v.auth.local.existingSecret }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $) | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+type: Opaque
+data:
+  password: {{ include "common.secrets.password" (dict "secret" $full "key" "password" "length" 24 "context" $) }}
+{{- end }}{{ end }}
+{{- if $v.trustedCA.openshift }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-trusted-ca
+  labels:
+    {{- include "common.labels.standard" (dict "context" $) | nindent 4 }}
+    config.openshift.io/inject-trusted-cabundle: "true"      # OpenShift fills it
+{{- end }}

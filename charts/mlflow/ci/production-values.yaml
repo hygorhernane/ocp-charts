@@ -1,0 +1,36 @@
+# Tested profile: several pods, database and bucket outside, company sign-in, accounts for programs, monitoring.
+size: medium
+ha:
+  enabled: true
+exposure:
+  host: mlflow.example.com
+auth:
+  type: oidc
+  accounts:
+    - name: training
+      existingSecret: mlflow-training
+  oidc:
+    issuer: https://keycloak.example.com/realms/main
+    existingSecret: mlflow-oidc
+    allowedGroups: [data-science, ml-admins]
+    adminGroups: [ml-admins]
+database:
+  mode: external
+  external:
+    host: postgresql.example.com
+    sslMode: verify-full
+    existingSecret: mlflow-db
+objectStorage:
+  enabled: true
+  endpoint: https://s3.example.com
+  bucket: mlflow
+  existingSecret: mlflow-bucket
+trustedCA:
+  existingConfigMap: company-ca
+monitoring:
+  serviceMonitor:
+    enabled: true
+  rules:
+    enabled: true
+  dashboards:
+    enabled: true

@@ -1,0 +1,78 @@
+{{- if .Values.demo.enabled }}
+{{- $v := .Values -}}{{- $full := include "common.names.fullname" . -}}{{- $name := printf "%s-demo" $full -}}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $name }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "demo") | nindent 4 }}
+type: Opaque
+data:
+  password: {{ include "common.secrets.password" (dict "secret" $name "key" "password" "length" 32 "context" $) }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "demo") | nindent 4 }}
+data:
+  {{- range $path, $_ := .Files.Glob "files/demo/*" }}
+  {{ base $path }}: {{ $.Files.Get $path | toJson }}
+  {{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "demo") | nindent 4 }}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "demo") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "common.labels.standard" (dict "context" $ "component" "demo") | nindent 8 }}
+      annotations:
+        checksum/demo: {{ printf "%s%s" (.Files.Get "files/demo/kafka.sh") (.Files.Get "files/demo/Shop.java") | sha256sum }}
+    spec:
+      {{- include "kui.pod" . | nindent 6 }}
+      containers:
+        {{- range $c := list "kafka" "shop" }}
+        - name: {{ $c }}
+          image: {{ include "common.images.image" (dict "image" $v.demo.image "context" $) }}
+          imagePullPolicy: {{ $v.demo.image.pullPolicy }}
+          {{- include "common.security.container" $ | nindent 10 }}
+          command: {{ ternary (list "bash" "/demo/kafka.sh") (list "java" "-Xmx96m" "-Dorg.slf4j.simpleLogger.defaultLogLevel=warn" "-cp" "/opt/kafka/libs/*" "/demo/Shop.java") (eq $c "kafka") | toJson }}
+          env:
+            - {name: SERVERS, value: "{{ $name }}:9092"}
+            - {name: SHOP_PASSWORD, valueFrom: {secretKeyRef: {name: {{ $name }}, key: password}}}
+            {{- if eq $c "kafka" }}
+            - {name: KAFKA_HEAP_OPTS, value: "-Xms256m -Xmx384m"}
+            - {name: LOG_DIR, value: /tmp}
+            - {name: KAFKA_LOG4J_OPTS, value: "-Dlog4j2.configurationFile=/etc/kafka/docker/log4j2.yaml"}
+          ports: [{name: kafka, containerPort: 9092}]
+          readinessProbe: {tcpSocket: {port: kafka}, periodSeconds: 3}
+            {{- end }}
+          resources: {{ ternary (dict "requests" (dict "cpu" "150m" "memory" "512Mi") "limits" (dict "memory" "1200Mi")) (dict "requests" (dict "cpu" "50m" "memory" "160Mi") "limits" (dict "memory" "384Mi")) (eq $c "kafka") | toJson }}
+          volumeMounts:
+            - {name: tmp-{{ $c }}, mountPath: /tmp}
+            - {name: demo, mountPath: /demo, readOnly: true}
+            {{- if eq $c "kafka" }}
+            - {name: data, mountPath: /data}
+            {{- end }}
+        {{- end }}
+      volumes:
+        - {name: tmp-kafka, emptyDir: {}}
+        - {name: tmp-shop, emptyDir: {}}
+        - {name: data, emptyDir: {sizeLimit: 2Gi}}
+        - {name: demo, configMap: {name: {{ $name }}}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "demo") | nindent 4 }}
+spec:
+  ports: [{name: kafka, port: 9092, targetPort: kafka, protocol: TCP}]
+  selector: {{- include "common.labels.selector" (dict "context" $ "component" "demo") | nindent 4 }}
+{{- end }}

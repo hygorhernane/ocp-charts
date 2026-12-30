@@ -1,0 +1,66 @@
+{{- $full := include "common.names.fullname" . -}}{{- $m := .Values.monitoring -}}
+{{- $claim := default (printf "%s-data" $full) .Values.persistence.data.existingClaim -}}
+{{- if $m.serviceMonitor.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "web") | nindent 4 }}
+spec:
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "web") | nindent 6 }}
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: {{ $m.serviceMonitor.interval }}
+      basicAuth:
+        username: {name: {{ include "kuma.secret" . }}, key: admin-user}
+        password: {name: {{ include "kuma.secret" . }}, key: admin-password}
+{{- end }}
+{{- if $m.rules.enabled }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "web") | nindent 4 }}
+spec:
+  groups:
+    - name: {{ $full }}
+      rules:
+        - alert: UptimeKumaDown
+          expr: {{ printf "kube_statefulset_status_replicas_ready{namespace=%q,statefulset=%q} < 1" .Release.Namespace $full | quote }}
+          for: 5m
+          labels: {severity: critical}
+          annotations: {summary: "Uptime Kuma {{ $full }} does not answer: nothing is watched"}
+        - alert: UptimeKumaDiskAlmostFull
+          expr: {{ printf "kubelet_volume_stats_available_bytes{namespace=%q,persistentvolumeclaim=%q} / kubelet_volume_stats_capacity_bytes < 0.1" .Release.Namespace $claim | quote }}
+          for: 15m
+          labels: {severity: warning}
+          annotations: {summary: "Uptime Kuma {{ $full }}: less than 10% of the volume is free"}
+        {{- if $m.serviceMonitor.enabled }}
+        {{- $sel := printf "namespace=%q,service=%q" .Release.Namespace $full }}
+        - alert: UptimeKumaMonitorDown
+          expr: {{ printf "monitor_status{%s,monitor_type!=\"group\"} == 0" $sel | quote }}
+          for: 5m
+          labels: {severity: warning}
+          annotations: {summary: {{ printf "%s: {{ $labels.monitor_name }} is down" $full | quote }}}
+        - alert: UptimeKumaCertificateEndsSoon
+          expr: {{ printf "monitor_cert_days_remaining{%s} < %d" $sel (int $m.rules.certificateDays) | quote }}
+          for: 1h
+          labels: {severity: warning}
+          annotations: {summary: {{ printf "%s: the certificate of {{ $labels.monitor_name }} ends in {{ $value }} days" $full | quote }}}
+        {{- end }}
+{{- end }}
+{{- if $m.dashboards.enabled }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-dashboard
+  labels:
+    {{- include "common.labels.standard" (dict "context" $ "component" "web") | nindent 4 }}
+    {{- toYaml $m.dashboards.labels | nindent 4 }}
+data:
+  {{ $full }}.json: {{ .Files.Get "files/dashboard.json" | toJson }}
+{{- end }}

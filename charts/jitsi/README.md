@@ -22,7 +22,7 @@ and open the port in your firewall:
 ## Install
 
 ```sh
-helm install meet oci://quay.io/hygorhernane/charts/jitsi --version 0.1.0 \
+helm install meet jitsi --repo https://hygorhernane.github.io/ocp-charts --version 0.1.0 \
   --set exposure.host=meet.apps.example.com \
   --set bridge.media.type=nodePort --set bridge.media.port=31000 --set 'bridge.media.publicIPs={192.0.2.10}'
 helm test meet

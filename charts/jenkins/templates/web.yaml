@@ -1,0 +1,118 @@
+{{- $full := include "common.names.fullname" . -}}
+# One pod: Jenkins cannot run twice on the same data. The new pod starts after the old one has stopped.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "web") | nindent 4 }}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "web") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "common.labels.standard" (dict "context" $ "component" "web") | nindent 8 }}
+      annotations:
+        checksum/config: {{ include "jenkins.casc" . | sha256sum }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ include "common.names.serviceAccount" . }}
+      automountServiceAccountToken: {{ or .Values.agents.enabled .Values.jenkins.credentialsFromSecrets }}
+      enableServiceLinks: false
+      {{- include "common.images.pullSecrets" . | nindent 6 }}
+      {{- include "common.security.pod" . | nindent 6 }}
+      terminationGracePeriodSeconds: 90
+      containers:
+        - name: jenkins
+          image: {{ include "common.images.image" (dict "image" .Values.image "context" $) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- include "common.security.container" . | nindent 10 }}
+          env:
+            - {name: CASC_JENKINS_CONFIG, value: /config/jenkins.yaml}
+            - {name: SECRETS, value: /secrets}   # ${name} in the settings: the file of that name
+            - {name: TZ, value: {{ .Values.jenkins.timezone | quote }}}
+            - {name: JAVA_OPTS, value: {{ printf "-Djenkins.install.runSetupWizard=false -Duser.timezone=%s %s" .Values.jenkins.timezone .Values.jenkins.javaOpts | trim | quote }}}
+            {{- if not .Values.jenkins.credentialsFromSecrets }}
+            - {name: JENKINS_PLUGINS_OFF, value: kubernetes-credentials-provider}
+            {{- end }}
+          ports: [{name: http, containerPort: 8080}]
+          startupProbe: {httpGet: {path: /login, port: http}, periodSeconds: 5, timeoutSeconds: 5, failureThreshold: 120}
+          readinessProbe: {httpGet: {path: /login, port: http}, periodSeconds: 10, timeoutSeconds: 5}
+          livenessProbe: {httpGet: {path: /login, port: http}, periodSeconds: 30, timeoutSeconds: 15, failureThreshold: 6}
+          {{- include "jenkins.resources" . | nindent 10 }}
+          volumeMounts:
+            - {name: data, mountPath: /var/jenkins_home}
+            - {name: plugins, mountPath: /var/jenkins_home/plugins}
+            - {name: tmp, mountPath: /tmp}
+            - {name: config, mountPath: /config, readOnly: true}
+            {{- if .Values.demo.enabled }}
+            - {name: demo, mountPath: /var/jenkins_home/init.groovy.d, readOnly: true}
+            {{- end }}
+            - {name: secrets, mountPath: /secrets, readOnly: true}
+            {{- if include "jenkins.caVolume" . }}
+            - {name: ca, mountPath: /etc/pki/ca-trust/source/anchors, readOnly: true}
+            {{- end }}
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: {{ default (printf "%s-data" $full) .Values.persistence.data.existingClaim }}}
+        - {name: plugins, emptyDir: {}}   # always exactly the image's plugins
+        - {name: tmp, emptyDir: {}}
+        - {name: config, configMap: {name: {{ $full }}}}
+        {{- if .Values.demo.enabled }}
+        - {name: demo, configMap: {name: {{ $full }}, items: [{key: demo-start.groovy, path: demo-start.groovy}]}}
+        {{- end }}
+        - name: secrets
+          projected:
+            sources:
+              {{- if eq .Values.auth.type "local" }}
+              - secret: {name: {{ include "jenkins.adminSecret" . }}, items: [{key: admin-password, path: admin-password}]}
+              {{- else }}
+              - secret: {name: {{ .Values.auth.oidc.existingSecret }}, items: [{key: oidc-client-secret, path: oidc-client-secret}]}
+              {{- end }}
+              {{- if .Values.monitoring.metrics.enabled }}
+              - secret: {name: {{ $full }}, items: [{key: metrics-password, path: metrics-password}]}
+              {{- end }}
+              {{- range .Values.jenkins.configSecrets }}
+              - secret: {name: {{ . }}}
+              {{- end }}
+        {{- with include "jenkins.caVolume" . }}
+        - {{- . | nindent 10 }}
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity: {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "web") | nindent 4 }}
+spec:
+  type: {{ .Values.service.type }}
+  ports: [{name: http, port: {{ .Values.service.port }}, targetPort: http, protocol: TCP}]
+  selector: {{- include "common.labels.selector" (dict "context" $ "component" "web") | nindent 4 }}
+{{- if not .Values.persistence.data.existingClaim }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $full }}-data
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "web") | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: [{{ .Values.persistence.data.accessMode }}]
+  {{- with .Values.persistence.data.storageClass }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources: {requests: {storage: {{ .Values.persistence.data.size }}}}
+{{- end }}

@@ -1,0 +1,28 @@
+{{- $full := include "common.names.fullname" . -}}
+{{- range $name, $on := dict "streams" (gt (len .Values.nats.streams) 0) "demo" .Values.demo.enabled }}
+{{- if $on }}
+{{- $labels := include "common.labels.standard" (dict "context" $ "component" $name) }}
+{{- $script := $.Files.Get (printf "files/scripts/%s.sh" $name) }}
+{{- /* The name carries a hash of everything the Job runs with: a Job cannot be changed, only replaced. */}}
+{{- $spec := printf "%s%s" (include "nats.client.pod" $) (include "nats.client.container" $) }}
+{{- $input := ternary (toJson $.Values.nats.streams) "" (eq $name "streams") }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $full | trunc 45 | trimSuffix "-" }}-{{ $name }}-{{ printf "%s%s%s%s" $spec $labels $script $input | sha256sum | trunc 8 }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  backoffLimit: 5
+  template:
+    metadata:
+      labels: {{- $labels | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      {{- include "nats.client.pod" $ | nindent 6 }}
+      containers:
+        - name: {{ $name }}
+          command: [bash, /scripts/{{ $name }}.sh]
+          {{- include "nats.client.container" $ | nindent 10 }}
+{{- end }}
+{{- end }}

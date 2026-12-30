@@ -1,0 +1,39 @@
+{{- $v := .Values -}}{{- $full := include "common.names.fullname" . -}}{{- $l := (include "kui.clusters" . | fromJson).l -}}{{- $n := list -}}{{- $s := list -}}
+{{- range $l }}{{ $n = append $n .name }}{{ $s = append $s .bootstrapServers }}{{ end -}}
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ $full }}-test
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "test") | nindent 4 }}
+  annotations:
+    helm.sh/hook: test
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  {{- include "kui.pod" . | nindent 2 }}
+  restartPolicy: Never
+  containers:
+    - name: test
+      image: {{ include "common.images.image" (dict "image" $v.image "context" $) }}
+      imagePullPolicy: {{ $v.image.pullPolicy }}
+      {{- include "common.security.container" . | nindent 6 }}
+      command: [java, -XX:TieredStopAtLevel=1, /config/Test.java]
+      env:
+        - {name: PAGE, value: "http://{{ $full }}:8080"}
+        - {name: NUMBERS, value: "http://{{ $full }}:8081"}
+        - {name: SIGNIN, value: {{ $v.auth.type }}}
+        - {name: USER_NAME, value: {{ $v.auth.local.user | quote }}}
+        - {name: CLUSTERS, value: {{ join "\n" $n | quote }}}
+        - {name: SERVERS, value: {{ join "\n" $s | quote }}}
+      resources: {requests: {cpu: 100m, memory: 128Mi}, limits: {memory: 512Mi}}
+      volumeMounts:
+        - {name: tmp, mountPath: /tmp}
+        - {name: config, mountPath: /config, readOnly: true}
+        {{- if eq $v.auth.type "local" }}
+        - {name: secrets, mountPath: /secrets, readOnly: true}
+        {{- end }}
+  volumes:
+    - {name: tmp, emptyDir: {}}
+    - {name: config, configMap: {name: {{ $full }}}}
+    {{- if eq $v.auth.type "local" }}
+    - {name: secrets, secret: {secretName: {{ include "kui.secret" . }}, defaultMode: 0440, items: [{key: password, path: password}]}}
+    {{- end }}

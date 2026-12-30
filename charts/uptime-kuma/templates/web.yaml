@@ -1,0 +1,106 @@
+{{- $v := .Values -}}{{- $full := include "common.names.fullname" . -}}
+{{- $p := get (dict "small" (list "100m" "192Mi" "512Mi") "medium" (list "250m" "384Mi" "1Gi") "large" (list "1" "768Mi" "2Gi")) $v.size -}}
+{{- $claim := default (printf "%s-data" $full) $v.persistence.data.existingClaim -}}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "web") | nindent 4 }}
+spec:
+  replicas: 1      # always one: two would check everything twice and send every message twice
+  podManagementPolicy: Parallel      # so that a corrected setting also replaces a pod that never became ready
+  serviceName: {{ $full }}
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "web") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "common.labels.standard" (dict "context" $ "component" "web") | nindent 8 }}
+      annotations:
+        checksum/settings: {{ printf "%s%s" (include "kuma.plan" .) ((.Files.Glob "files/scripts/*.js").AsConfig) | sha256sum }}
+        {{- with $v.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- include "kuma.pod" . | nindent 6 }}
+      terminationGracePeriodSeconds: 60
+      initContainers:
+        - name: setup
+          {{- include "kuma.container" . | nindent 10 }}
+          command: [node, /scripts/setup.js]
+          env: {{- include "kuma.env" . | nindent 12 }}
+          resources: {requests: {cpu: 100m, memory: {{ index $p 1 }}}, limits: {memory: {{ index $p 2 }}}}
+          volumeMounts:
+            {{- include "kuma.mounts" . | nindent 12 }}
+            - {name: settings, mountPath: /settings, readOnly: true}
+            - {name: scripts, mountPath: /scripts, readOnly: true}
+            - {name: secrets, mountPath: /secrets, readOnly: true}
+            {{- if $v.kuma.variables.existingSecret }}
+            - {name: variables, mountPath: /variables, readOnly: true}
+            {{- end }}
+            {{- if include "kuma.hasCa" . }}
+            - {name: ca-sources, mountPath: /ca-sources, readOnly: true}
+            {{- end }}
+      containers:
+        - name: uptime-kuma
+          {{- include "kuma.container" . | nindent 10 }}
+          env: {{- include "kuma.env" . | nindent 12 }}
+          ports: [{name: http, containerPort: 3001}]
+          startupProbe: {httpGet: {path: /api/entry-page, port: http}, periodSeconds: 3, timeoutSeconds: 5, failureThreshold: 60}
+          readinessProbe: {httpGet: {path: /api/entry-page, port: http}, periodSeconds: 10, timeoutSeconds: 10}
+          livenessProbe: {httpGet: {path: /api/entry-page, port: http}, periodSeconds: 30, timeoutSeconds: 20, failureThreshold: 6}
+          resources:
+            {{- if $v.resources }}
+            {{- toYaml $v.resources | nindent 12 }}
+            {{- else }}
+            requests: {cpu: {{ index $p 0 | quote }}, memory: {{ index $p 1 }}}
+            limits: {memory: {{ index $p 2 }}}
+            {{- end }}
+          volumeMounts:
+            {{- include "kuma.mounts" . | nindent 12 }}
+            - {name: scripts, mountPath: /scripts, readOnly: true}      # for export.js
+      volumes:
+        - {name: tmp, emptyDir: {}}
+        - {name: config, emptyDir: {}}
+        - {name: data, persistentVolumeClaim: {claimName: {{ $claim }}}}
+        - {name: settings, configMap: {name: {{ $full }}}}
+        - {name: scripts, configMap: {name: {{ $full }}-scripts}}
+        - {name: secrets, secret: {secretName: {{ include "kuma.secret" . }}, defaultMode: 0440, items: [{key: admin-user, path: admin-user}, {key: admin-password, path: admin-password}]}}
+        {{- with $v.kuma.variables.existingSecret }}
+        - {name: variables, secret: {secretName: {{ . }}, defaultMode: 0440}}
+        {{- end }}
+        {{- if include "kuma.hasCa" . }}
+        - name: ca-sources
+          projected:
+            sources:
+              {{- with $v.trustedCA.existingConfigMap }}
+              - configMap: {name: {{ . }}}
+              {{- end }}
+              {{- if $v.trustedCA.openshift }}
+              - configMap: {name: {{ $full }}-trusted-ca, items: [{key: ca-bundle.crt, path: openshift-cluster.crt}]}
+              {{- end }}
+        {{- end }}
+{{- if not $v.persistence.data.existingClaim }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $claim }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "web") | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: [{{ $v.persistence.data.accessMode }}]
+  {{- with $v.persistence.data.storageClass }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources: {requests: {storage: {{ $v.persistence.data.size }}}}
+{{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "web") | nindent 4 }}
+spec:
+  ports: [{name: http, port: 3001, targetPort: http, protocol: TCP}]
+  selector: {{- include "common.labels.selector" (dict "context" $ "component" "web") | nindent 4 }}

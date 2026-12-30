@@ -1,0 +1,99 @@
+{{- $full := include "common.names.fullname" . -}}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "server") | nindent 4 }}
+spec:
+  replicas: {{ include "vec.replicas" . }}
+  serviceName: {{ include "vec.headless" . }}
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "server") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "common.labels.standard" (dict "context" $ "component" "server") | nindent 8 }}
+      annotations:
+        checksum/config: {{ include "vec.config" . | sha256sum }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ include "common.names.serviceAccount" . }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- include "common.images.pullSecrets" . | nindent 6 }}
+      {{- include "common.security.pod" . | nindent 6 }}
+      terminationGracePeriodSeconds: 60
+      {{- if .Values.ha.enabled }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "server") | nindent 14 }}
+      {{- end }}
+      containers:
+        - name: vector
+          image: {{ include "common.images.image" (dict "image" .Values.image "context" $) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- include "common.security.container" . | nindent 10 }}
+          args: [--config, /etc/vector/vector.json, --threads, {{ get (dict "small" "2" "medium" "4" "large" "8") .Values.size | quote }}, --graceful-shutdown-limit-secs, "45"]
+          env:
+            # Which pod it was, in the events of Vector itself and in its numbers.
+            - {name: VECTOR_HOSTNAME, valueFrom: {fieldRef: {fieldPath: metadata.name}}}
+            {{- if .Values.trustedCA.existingConfigMap }}
+            - {name: SSL_CERT_FILE, value: /ca/ca-bundle.crt}
+            {{- end }}
+          ports:
+            {{- range include "vec.ports" . | fromJsonArray }}
+            - {name: {{ .name }}, containerPort: {{ .port }}}
+            {{- end }}
+            - {name: metrics, containerPort: 9598}
+          startupProbe: {tcpSocket: {port: metrics}, periodSeconds: 2, failureThreshold: 60}
+          readinessProbe: {httpGet: {path: /metrics, port: metrics}, periodSeconds: 10, timeoutSeconds: 5}
+          livenessProbe: {httpGet: {path: /metrics, port: metrics}, periodSeconds: 30, timeoutSeconds: 10, failureThreshold: 4}
+          {{- include "common.resources" (dict "resources" .Values.resources "size" .Values.size) | nindent 10 }}
+          volumeMounts:
+            {{- include "vec.mounts" . | nindent 12 }}
+            - {name: data, mountPath: /var/lib/vector}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        {{- include "vec.volumes" . | nindent 8 }}
+        - {name: tmp, emptyDir: {}}
+        {{- if not .Values.persistence.data.enabled }}
+        - {name: data, emptyDir: {}}
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity: {{- toYaml . | nindent 8 }}
+      {{- end }}
+  {{- if .Values.persistence.data.enabled }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        labels: {{- include "common.labels.selector" (dict "context" $ "component" "server") | nindent 10 }}
+      spec:
+        accessModes: [{{ .Values.persistence.data.accessMode }}]
+        {{- with .Values.persistence.data.storageClass }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources: {requests: {storage: {{ .Values.persistence.data.size }}}}
+  {{- end }}
+{{- if .Values.ha.enabled }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "server") | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "server") | nindent 6 }}
+{{- end }}

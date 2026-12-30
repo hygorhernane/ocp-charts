@@ -1,0 +1,53 @@
+{{- include "valkey.validate" . -}}
+{{- $full := include "common.names.fullname" . -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $) | nindent 4 }}
+data:
+  valkey.conf: |
+    bind * -::*
+    protected-mode no
+    dir /data
+    logfile ""
+    {{- include "valkey.tlsConf" (dict "Values" .Values "port" 6379) | nindent 4 }}
+    maxmemory {{ include "valkey.maxMemory" . }}
+    maxmemory-policy {{ .Values.valkey.maxMemoryPolicy }}
+    # No full snapshots: with persistence every write goes to the append-only file, at most one second later.
+    save ""
+    appendonly {{ ternary "yes" "no" .Values.persistence.data.enabled }}
+    {{- if .Values.ha.enabled }}
+    # A primary that lost all its replicas stops taking writes: they would be gone after a takeover.
+    {{- if not (or (hasKey .Values.valkey.config "min-replicas-to-write") (hasKey .Values.valkey.config "min-slaves-to-write")) }}
+    min-replicas-to-write 1
+    {{- end }}
+    min-replicas-max-lag 10
+    # A primary that is killed and back before Sentinel replaces it has a new address, while its replicas still wait on the old
+    # connection (Valkey's default: 60 seconds, without writes). They give up after the time Sentinel takes, too.
+    repl-ping-replica-period 2
+    repl-timeout {{ max 10 (int .Values.ha.downAfterSeconds) }}
+    {{- end }}
+    {{- range $k, $v := .Values.valkey.config }}
+    {{- range (kindIs "slice" $v | ternary $v (list $v)) }}
+    {{ $k }} {{ if kindIs "float64" . }}{{ . | int64 }}{{ else if kindIs "bool" . }}{{ ternary "yes" "no" . }}{{ else }}{{ . }}{{ end }}
+    {{- end }}
+    {{- end }}
+  {{- if .Values.ha.enabled }}
+  sentinel.conf: |
+    bind * -::*
+    protected-mode no
+    dir /tmp
+    logfile ""
+    {{- include "valkey.tlsConf" (dict "Values" .Values "port" 26379) | nindent 4 }}
+    sentinel resolve-hostnames yes
+    sentinel announce-hostnames yes
+  {{- end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-scripts
+  labels: {{- include "common.labels.standard" (dict "context" $) | nindent 4 }}
+data:
+  {{- (.Files.Glob "files/scripts/*").AsConfig | nindent 2 }}

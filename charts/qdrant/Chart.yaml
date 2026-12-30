@@ -1,0 +1,30 @@
+apiVersion: v2
+name: qdrant
+description: Qdrant, a database that finds similar things by their meaning, for AI search and assistants - alone or as three servers, never open. For OpenShift and any Kubernetes.
+type: application
+version: 0.1.0
+appVersion: "1.21.0"
+kubeVersion: ">=1.29.0-0"
+home: https://github.com/hygorhernane/ocp-charts/tree/main/charts/qdrant
+icon: https://raw.githubusercontent.com/hygorhernane/ocp-charts/main/charts/qdrant/icon.svg
+sources:
+  - https://github.com/hygorhernane/ocp-charts/tree/main/charts/qdrant
+  - https://github.com/hygorhernane/ocp-images/tree/main/apps/qdrant
+  - https://github.com/qdrant/qdrant
+maintainers:
+  - name: Hygor Hernane
+    url: https://github.com/hygorhernane
+keywords: [qdrant, vector-database, search, embeddings, rag, ai, openshift]
+dependencies:
+  - name: common
+    version: 0.1.x
+    repository: file://../common
+annotations:
+  charts.openshift.io/name: Qdrant
+  charts.openshift.io/provider: Hygor Hernane
+  charts.openshift.io/supportURL: https://github.com/hygorhernane/ocp-charts/issues
+  artifacthub.io/license: Apache-2.0
+  artifacthub.io/containsSecurityUpdates: "false"
+  artifacthub.io/changes: |
+    - kind: added
+      description: First version

@@ -1,0 +1,39 @@
+# Tested profile: three servers, encryption, two accounts, prepared streams, web sockets, monitoring.
+size: medium
+ha:
+  enabled: true
+tls:
+  enabled: true
+nats:
+  accounts:
+    - name: SHOP
+      users:
+        - name: shop
+        - name: reports
+          permissions:            # may read the streams, not write or delete
+            publish: {allow: ["$JS.API.INFO", "$JS.API.STREAM.INFO.*", "$JS.API.STREAM.NAMES", "$JS.API.STREAM.LIST", "$JS.API.STREAM.MSG.GET.*", "$JS.API.DIRECT.GET.>"]}
+            subscribe: {allow: ["_INBOX.>"]}
+    - name: SENSORS
+      limits: {max_streams: 5, max_file: 1073741824}
+      users:
+        - name: sensors
+  jetstream:
+    encryption: true
+  streams:
+    - name: ORDERS
+      user: shop
+      subjects: [orders.>]
+      options: {max-age: 30d, max-bytes: 500MB}
+  websocket:
+    enabled: true
+  config: {max_payload: 4194304}
+exposure:
+  host: nats.example.com
+persistence:
+  data:
+    size: 2Gi
+monitoring:
+  exporter: {enabled: true}
+  serviceMonitor: {enabled: true}
+  rules: {enabled: true}
+  dashboards: {enabled: true}

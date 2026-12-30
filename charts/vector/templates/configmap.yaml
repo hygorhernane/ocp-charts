@@ -1,0 +1,24 @@
+{{- include "vec.validate" . -}}
+{{- $full := include "common.names.fullname" . -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $) | nindent 4 }}
+data:
+  vector.json: {{ include "vec.config" . | quote }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-test
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "test") | nindent 4 }}
+data:
+  test.py: {{ .Files.Get "files/scripts/test.py" | quote }}
+  {{- if and .Values.masking.enabled .Values.masking.fields }}
+  {{- $f := first .Values.masking.fields }}
+  # Vector's own test of the masking, with the settings of this installation.
+  rules.json: {{ dict "tests" (list (dict "name" "secrets are hidden before an event leaves"
+      "inputs" (list (dict "insert_at" "events" "type" "vrl" "source" (printf ". = {\"message\": \"hello\", \"count\": 7, \"timestamp\": t'2026-01-01T00:00:00Z', %s: \"visible-1\", \"list\": [{%s: \"visible-2\", \"stays\": \"yes\"}], \"deep\": {\"a.b/c\": {%s: 123456}}}" ($f | quote) (upper $f | quote) ($f | quote))))
+      "outputs" (list (dict "extract_from" "events" "conditions" (list (dict "type" "vrl" "source" "text = encode_json(.)\nassert!(!contains(text, \"visible-\"), \"a secret is still readable\")\nassert!(!contains(text, \"123456\"), \"a secret number is still readable\")\nassert!(contains(text, \"[hidden]\"))\nassert!(.message == \"hello\" && .count == 7 && is_timestamp(.timestamp) && .list[0].stays == \"yes\", \"the rest of the event was changed\")")))))) | toRawJson | quote }}
+  {{- end }}

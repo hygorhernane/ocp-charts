@@ -1,0 +1,22 @@
+{{- $full := include "common.names.fullname" . -}}
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ $full }}-test
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "test") | nindent 4 }}
+  annotations:
+    helm.sh/hook: test
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  {{- include "renovate.pod" . | nindent 2 }}
+  containers:
+    - name: test
+      {{- include "renovate.container" . | nindent 6 }}
+      command: [node, /scripts/test.cjs]
+      env: [{name: HAS_TOKEN, value: {{ ternary "true" "false" (eq (include "renovate.runs" .) "true") | quote }}}]
+      {{- with .Values.renovate.envFrom }}
+      envFrom: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {memory: 1Gi}}
+      volumeMounts: {{- include "renovate.mounts" . | nindent 8 }}
+  volumes: {{- include "renovate.volumes" . | nindent 4 }}

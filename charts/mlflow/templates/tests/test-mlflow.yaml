@@ -1,0 +1,31 @@
+{{- $full := include "common.names.fullname" . -}}{{- $v := .Values -}}
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ $full }}-test
+  labels: {{- include "common.labels.selector" (dict "context" $ "component" "test") | nindent 4 }}
+  annotations:
+    helm.sh/hook: test
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  restartPolicy: Never
+  {{- include "mlf.pod" . | nindent 2 }}
+  containers:
+    - name: test
+      {{- include "mlf.container" (dict "context" $ "run" "test") | nindent 6 }}
+      env:
+        - {name: SERVICE_URL, value: "http://{{ $full }}:5000"}
+        {{- if include "mlf.oidc" . }}
+        - {name: PROXY_URL, value: "http://{{ $full }}:4180"}
+        {{- end }}
+        - {name: SITE_URL, value: {{ include "mlf.url" . | quote }}}
+        - {name: STORE, value: {{ ternary "bucket" "volume" $v.objectStorage.enabled }}}
+        - {name: ADMIN_USER, value: {{ $v.auth.adminUser | quote }}}
+        - {name: ADMIN_PASSWORD, valueFrom: {secretKeyRef: {name: {{ include "mlf.secret" . }}, key: admin-password}}}
+      resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 256Mi}}
+      volumeMounts:
+        - {name: tmp, mountPath: /tmp}
+        - {name: config, mountPath: /config, readOnly: true}
+  volumes:
+    - {name: tmp, emptyDir: {}}
+    - {name: config, configMap: {name: {{ $full }}}}

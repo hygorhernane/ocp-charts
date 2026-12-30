@@ -1,0 +1,139 @@
+## Option names follow CONVENTIONS.md at the repository root.
+
+global:
+  imageRegistry: ""
+  imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+commonLabels: {}
+
+image:
+  registry: quay.io
+  repository: hygorhernane/jenkins
+  tag: "2.580.3-2"
+  digest: ""       # pin in production; wins over tag
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+## small (up to 2 GB of memory) | medium (4 GB) | large (8 GB); explicit resources win.
+size: small
+resources: {}
+
+demo:
+  enabled: false   # an example pipeline that runs once; as secure as without it
+
+jenkins:
+  ## Public address. Empty: https://<exposure.host>
+  url: ""
+  adminEmail: ""             # sender of Jenkins' mails
+  systemMessage: ""          # a line on the first page
+  timezone: UTC              # for schedules and times, for example Europe/Berlin
+  admin:
+    username: admin
+    existingSecret: ""       # key admin-password; empty: generated
+  ## Any setting as code (Jenkins' plugin "Configuration as Code"), merged over the chart's. Lists replace lists.
+  ## https://github.com/jenkinsci/configuration-as-code-plugin/tree/master/demos
+  config: {}
+  ## Secrets whose keys can be used in config as ${key}, for example ${github-token}
+  configSecrets: []
+  ## Credentials for pipelines come from Secrets with the label jenkins.io/credentials-type.
+  ## Jenkins then may read every Secret of its namespace.
+  credentialsFromSecrets: false
+  javaOpts: ""
+
+auth:
+  type: local                # local: the administrator above, and users you add in jenkins.config | oidc
+  ## What everybody who signed in may do: none | read | build
+  authenticated: read
+  oidc:
+    issuer: ""               # https://keycloak.example.com/realms/main
+    clientId: jenkins
+    existingSecret: ""       # key oidc-client-secret
+    scopes: openid profile email
+    usernameClaim: preferred_username
+    groupsClaim: groups
+    adminGroups: []          # members may do everything
+    buildGroups: []          # members may see and start builds
+
+agents:
+  enabled: true              # builds run in pods that live as long as the build
+  image:
+    registry: quay.io
+    repository: hygorhernane/jenkins-agent
+    tag: "2.580.3-1"
+    digest: ""
+    pullPolicy: IfNotPresent
+  ## Another namespace is safer: who may write pipelines may also start pods, and those can read the Secrets next to
+  ## them. The namespace must exist; the chart gives Jenkins the right to run pods there.
+  namespace: ""
+  maximum: 10                # pods at the same time
+  label: linux
+  serviceAccountName: ""     # empty: an account of their own, without any right in the cluster
+  resources:
+    requests: {cpu: 200m, memory: 384Mi}
+    limits: {memory: 1Gi}
+  workspaceSize: 10Gi        # limit of the work folder, which goes away with the pod
+  nodeSelector: {}
+  tolerations: []
+
+## Certificate authorities of your own (Git servers, sign-in): trusted by Jenkins, Git and the agents. Both can be used.
+trustedCA:
+  existingConfigMap: ""      # keys that end in .crt or .pem; for agents in another namespace it must be there too
+  openshift: false           # also those of OpenShift's cluster-wide proxy settings; its own router certificate is not among them
+
+persistence:
+  data:
+    storageClass: ""
+    accessMode: ReadWriteOnce
+    size: 20Gi
+    existingClaim: ""
+
+service:
+  type: ClusterIP
+  port: 8080
+
+exposure:
+  type: auto                 # route on OpenShift, ingress elsewhere; or none
+  host: ""                   # required unless type is none or jenkins.url is set
+  annotations: {}
+  tls:
+    enabled: true
+    termination: edge
+  ingress:
+    className: ""
+    tlsSecretName: ""
+
+networkPolicy:
+  enabled: true
+
+monitoring:
+  metrics:
+    enabled: false           # /prometheus/, only with the password of the user "metrics"
+  serviceMonitor:
+    enabled: false           # needs metrics.enabled and the Prometheus Operator
+    interval: 60s
+  rules:
+    enabled: false           # alerts: down, nearly out of memory, builds that wait, disk almost full
+  dashboards:
+    enabled: false           # a Grafana dashboard in a ConfigMap, found by its label
+    labels: {grafana_dashboard: "1"}
+
+tracing:
+  otlp:
+    endpoint: ""             # OpenTelemetry collector: every pipeline becomes a trace, for example http://otel-collector:4317
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+## restricted-v2 compatible; leave the IDs empty on OpenShift. Plain Kubernetes: fsGroup: 65532.
+podSecurityContext: {}
+containerSecurityContext:
+  readOnlyRootFilesystem: true
+
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

@@ -1,0 +1,31 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ include "common.names.fullname" . }}-test
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "test") | nindent 4 }}
+  annotations:
+    helm.sh/hook: test
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  restartPolicy: Never
+  serviceAccountName: {{ include "common.names.serviceAccount" . }}
+  automountServiceAccountToken: false
+  enableServiceLinks: false
+  {{- include "common.images.pullSecrets" . | nindent 2 }}
+  {{- include "common.security.pod" . | nindent 2 }}
+  containers:
+    - name: test
+      image: {{ include "common.images.image" (dict "image" .Values.image "context" $) }}
+      imagePullPolicy: {{ .Values.image.pullPolicy }}
+      {{- include "common.security.container" . | nindent 6 }}
+      command: [sh, /scripts/test.sh]
+      env: {{- include "valkey.env" . | nindent 8 }}
+      resources:
+        requests: {cpu: 20m, memory: 32Mi}
+        limits: {memory: 128Mi}
+      volumeMounts:
+        {{- include "valkey.mounts" . | nindent 8 }}
+        - {name: tmp, mountPath: /tmp}
+  volumes:
+    {{- include "valkey.volumes" . | nindent 4 }}
+    - {name: tmp, emptyDir: {}}

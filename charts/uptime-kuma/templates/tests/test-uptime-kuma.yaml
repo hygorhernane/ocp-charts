@@ -1,0 +1,28 @@
+{{- $v := .Values -}}{{- $full := include "common.names.fullname" . -}}
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ $full }}-test
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "test") | nindent 4 }}
+  annotations:
+    helm.sh/hook: test
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  restartPolicy: Never
+  {{- include "kuma.pod" . | nindent 2 }}
+  containers:
+    - name: test
+      {{- include "kuma.container" . | nindent 6 }}
+      command: [node, /scripts/test.js]
+      env:
+        - {name: KUMA, value: "http://{{ $full }}:3001"}
+        - {name: METRICS, value: {{ $v.monitoring.serviceMonitor.enabled | quote }}}
+      resources: {requests: {cpu: 20m, memory: 64Mi}, limits: {memory: 192Mi}}
+      volumeMounts:
+        - {name: settings, mountPath: /settings, readOnly: true}
+        - {name: scripts, mountPath: /scripts, readOnly: true}
+        - {name: secrets, mountPath: /secrets, readOnly: true}
+  volumes:
+    - {name: settings, configMap: {name: {{ $full }}}}
+    - {name: scripts, configMap: {name: {{ $full }}-scripts}}
+    - {name: secrets, secret: {secretName: {{ include "kuma.secret" . }}, defaultMode: 0440, items: [{key: admin-user, path: admin-user}, {key: admin-password, path: admin-password}]}}

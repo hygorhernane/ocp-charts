@@ -1,0 +1,73 @@
+{{- $full := include "common.names.fullname" . -}}{{- $m := .Values.monitoring -}}
+{{- if $m.serviceMonitor.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "server") | nindent 4 }}
+spec:
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "nodes") | nindent 6 }}
+  endpoints:
+    - port: https
+      scheme: https
+      path: /_prometheus/metrics
+      interval: {{ $m.serviceMonitor.interval }}
+      scrapeTimeout: 20s
+      basicAuth:
+        username: {name: {{ include "opensearch.secret" . }}, key: monitor-user}
+        password: {name: {{ include "opensearch.secret" . }}, key: monitor-password}
+      tlsConfig:
+        serverName: {{ include "opensearch.host" . }}
+        ca: {secret: {name: {{ default (include "opensearch.caSecret" .) .Values.tls.http.existingSecret }}, key: ca.crt}}
+{{- end }}
+{{- if $m.rules.enabled }}
+{{- $s := printf "namespace=%q,service=%q" .Release.Namespace (printf "%s-nodes" $full) }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "server") | nindent 4 }}
+spec:
+  groups:
+    - name: {{ $full }}
+      rules:
+        - alert: OpenSearchRed
+          expr: {{ printf "max(opensearch_cluster_status{%s}) == 2" $s | quote }}
+          for: 5m
+          labels: {severity: critical}
+          annotations: {summary: "OpenSearch {{ $full }} is red: some data cannot be read"}
+        - alert: OpenSearchCopiesMissing
+          expr: {{ printf "max(opensearch_cluster_status{%s}) == 1" $s | quote }}
+          for: 30m
+          labels: {severity: warning}
+          annotations: {summary: "OpenSearch {{ $full }} is yellow: copies of some data are missing"}
+        - alert: OpenSearchServerMissing
+          expr: {{ printf "(max(opensearch_cluster_nodes_number{%s}) or vector(0)) < %s" $s (include "opensearch.replicas" .) | quote }}
+          for: 10m
+          labels: {severity: critical}
+          annotations: {summary: "OpenSearch {{ $full }}: {{`{{ $value }}`}} of {{ include "opensearch.replicas" . }} servers are there"}
+        - alert: OpenSearchDiskAlmostFull
+          expr: {{ printf "min by (node) (opensearch_fs_total_available_bytes{%s} / opensearch_fs_total_total_bytes{%s}) < 0.15" $s $s | quote }}
+          for: 10m
+          labels: {severity: warning}
+          annotations: {summary: "OpenSearch {{ $full }}, {{`{{ $labels.node }}`}}: less than 15% of the disk is free. Below 5% it takes no new data"}
+        - alert: OpenSearchMemoryAlmostFull
+          expr: {{ printf "max by (node) (opensearch_jvm_mem_heap_used_percent{%s}) > 90" $s | quote }}
+          for: 15m
+          labels: {severity: warning}
+          annotations: {summary: "OpenSearch {{ $full }}, {{`{{ $labels.node }}`}}: Java's memory is over 90% full. Choose a larger size"}
+{{- end }}
+{{- if $m.dashboards.enabled }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-dashboard
+  labels:
+    {{- include "common.labels.standard" (dict "context" $ "component" "server") | nindent 4 }}
+    {{- toYaml $m.dashboards.labels | nindent 4 }}
+data:
+  {{ $full }}.json: {{ .Files.Get "files/dashboard.json" | toJson }}
+{{- end }}

@@ -14,8 +14,8 @@ Base Images.
   app allows, network policies on.
 - **Same options in every chart.** Database, authentication, secrets, AI endpoint, storage, size, high
   availability, exposure and monitoring use the same keys everywhere: see [CONVENTIONS.md](CONVENTIONS.md).
-- **Operations built in.** Routes or Ingress, Prometheus ServiceMonitors and alerts, dashboards, disruption
-  budgets, backup examples with OADP.
+- **Operations built in.** Routes or Ingress, disruption budgets, safe updates. The newer charts (from Valkey on) also
+  have a demo mode, metrics, alerts and dashboards as options; the first twelve get them next.
 - **Tested profiles.** Each chart was installed on OpenShift with its `ci/*-values.yaml` profiles (lab, production-ha,
   external services).
 - **Pinned and signed (with the first release).** Images pinned by digest, signed with cosign, with an SBOM.
@@ -37,6 +37,23 @@ Base Images.
 | [matomo](charts/matomo) | Matomo 6, web statistics on your own servers | 0.1.0 |
 | [snipeit](charts/snipeit) | Snipe-IT 8.8, IT assets and licences | 0.1.0 |
 | [jitsi](charts/jitsi) | Jitsi Meet, video meetings | 0.1.0 |
+| [valkey](charts/valkey) | Valkey 9.2, the open-source Redis, with automatic takeover | 0.1.0 |
+| [jenkins](charts/jenkins) | Jenkins 2.580 LTS, with builds in pods of their own | 0.1.0 |
+| [airflow](charts/airflow) | Apache Airflow 3.4, workflows from Git, tasks in workers or pods of their own | 0.1.0 |
+| [opensearch](charts/opensearch) | OpenSearch 3.10 with Dashboards, search and logs | 0.1.0 |
+| [gitea](charts/gitea) | Gitea 28.5, Git service with reviews, issues and packages | 0.1.0 |
+| [forgejo](charts/forgejo) | Forgejo 17, Git service of the community, with reviews, issues and packages | 0.1.0 |
+| [pgadmin](charts/pgadmin) | pgAdmin 9.20, the web page for PostgreSQL, with prepared servers | 0.1.0 |
+| [wordpress](charts/wordpress) | WordPress 7.2 with MariaDB, for sites and blogs | 0.1.0 |
+| [metabase](charts/metabase) | Metabase 0.66 with PostgreSQL, questions and dashboards over your databases | 0.1.0 |
+| [nats](charts/nats) | NATS 2.15, messages, streams and key-value stores, one server or a group | 0.1.0 |
+| [uptime-kuma](charts/uptime-kuma) | Uptime Kuma 2.5, watches pages and services and shows status pages | 0.1.0 |
+| [renovate](charts/renovate) | Renovate 45, opens a merge request in your projects for every new version | 0.1.0 |
+| [spark](charts/spark) | Apache Spark 4.3, a cluster with encrypted traffic, and Spark Connect for programs outside | 0.1.0 |
+| [kafka-ui](charts/kafka-ui) | Kafbat UI 1.5, the web page for Kafka clusters, with roles and read-only by default | 0.1.0 |
+| [mlflow](charts/mlflow) | MLflow 3.19 with PostgreSQL, experiments, models and AI traces, never open | 0.1.0 |
+| [vector](charts/vector) | Vector 0.64, takes logs and metrics from programs, hides secrets in them and passes them on: buckets, Splunk, Datadog, Loki and more | 0.1.0 |
+| [qdrant](charts/qdrant) | Qdrant 1.21, finds things by their meaning for AI search and assistants, one or several servers, never open | 0.1.0 |
 
 Coming next: openDesk. See the [roadmap](https://github.com/hygorhernane/ocp-charts/issues).
 
@@ -45,13 +62,12 @@ Coming next: openDesk. See the [roadmap](https://github.com/hygorhernane/ocp-cha
 Once the charts are released:
 
 ```sh
-# OCI (recommended)
-helm install my-app oci://quay.io/hygorhernane/charts/<chart> --version <version>
-
-# Helm repository
-helm repo add hygorhernane https://hygorhernane.github.io/ocp-charts
+helm repo add ocp-charts https://hygorhernane.github.io/ocp-charts
 helm repo update
-helm install my-app hygorhernane/<chart>
+helm install my-app ocp-charts/<chart>
+
+# or in one line, without adding the repository
+helm install my-app <chart> --repo https://hygorhernane.github.io/ocp-charts
 ```
 
 ## Repository layout

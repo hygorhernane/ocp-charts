@@ -1,0 +1,4 @@
+# Tested profile: lab. One pod per part; the tasks run in the scheduler.
+size: small
+exposure:
+  host: airflow.example.com

@@ -1,0 +1,50 @@
+{{- $full := include "common.names.fullname" . -}}
+{{- define "metabase.setupPod" }}
+restartPolicy: Never
+{{ include "metabase.pod" . }}
+initContainers:
+  {{- include "metabase.steps" . | nindent 2 }}
+  # A Metabase that listens inside this pod only: nobody else can take the first account, and the database is up to date
+  # before the web pods start. Kubernetes stops it when the setup below has finished.
+  - name: metabase
+    {{- include "metabase.container" (dict "context" $) | nindent 4 }}
+    restartPolicy: Always
+    env:
+      {{- include "metabase.env" . | nindent 6 }}
+      - {name: MB_JETTY_HOST, value: 127.0.0.1}
+    volumeMounts: {{- include "metabase.mounts" . | nindent 6 }}
+    resources: {{- include "metabase.resources" . | nindent 6 }}
+containers:
+  - name: setup
+    {{- include "metabase.container" (dict "context" $ "run" "setup") | nindent 4 }}
+    env: {{- include "metabase.dbEnv" . | nindent 6 }}
+    resources: {requests: {cpu: 50m, memory: 256Mi}, limits: {memory: 640Mi}}
+    volumeMounts:
+      {{- include "metabase.mounts" . | nindent 6 }}
+      - {name: admin, mountPath: /secrets, readOnly: true}
+      {{- range $i, $d := .Values.metabase.databases }}{{ if $d.existingSecret }}
+      - {name: db-{{ $i }}, mountPath: /databases/{{ $i }}, readOnly: true}
+      {{- end }}{{ end }}
+volumes:
+  {{- include "metabase.volumes" . | nindent 2 }}
+  - {name: admin, secret: {secretName: {{ include "metabase.secret" . }}, defaultMode: 0440, items: [{key: admin-password, path: admin-password}]}}
+  {{- range $i, $d := .Values.metabase.databases }}{{ if $d.existingSecret }}
+  - {name: db-{{ $i }}, secret: {secretName: {{ $d.existingSecret }}, defaultMode: 0440, items: [{key: password, path: password}]}}
+  {{- end }}{{ end }}
+{{- end }}
+{{- $spec := include "metabase.setupPod" . }}
+# The name changes with everything the Job runs with, so a change makes a new Job and no change keeps it.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $full | trunc 46 | trimSuffix "-" }}-setup-{{ printf "%s%s" $spec (include "metabase.setupId" .) | sha256sum | trunc 8 }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "setup") | nindent 4 }}
+spec:
+  backoffLimit: 4
+  activeDeadlineSeconds: 1800
+  template:
+    metadata:
+      labels:
+        {{- include "common.labels.selector" (dict "context" $ "component" "setup") | nindent 8 }}
+        metabase-database: "true"
+    spec: {{- $spec | nindent 6 }}

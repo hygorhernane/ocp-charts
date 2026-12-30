@@ -1,0 +1,168 @@
+## Option names follow CONVENTIONS.md at the repository root.
+
+global:
+  imageRegistry: ""
+  imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+commonLabels: {}
+
+image:
+  registry: quay.io
+  repository: hygorhernane/forgejo
+  tag: "17.0.5-1"
+  digest: ""       # pin in production; wins over tag
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+size: small        # small, medium or large; explicit resources win
+resources: {}
+
+demo:
+  enabled: false   # an example organization with a repository, issues and a review; as secure as without it
+
+forgejo:
+  ## Secret with admin-password, secret-key, internal-token, jwt-secret, lfs-jwt-secret, metrics-token and db-password.
+  ## Empty: generated and kept. Never change secret-key later: stored passwords of mirrors and sign-in services depend on it.
+  existingSecret: ""
+  title: "Forgejo"
+  admin:
+    username: forgejo-admin        # "admin" is a reserved name in Forgejo
+    email: admin@example.com
+  publicAccess: false            # true: strangers may see public repositories
+  registration: false            # true: strangers may make an account
+  language: en-US
+  timezone: UTC
+  actions: false                 # the switch for Forgejo Actions; runners are not part of this chart
+  smtp:
+    enabled: false
+    host: ""
+    port: 587
+    protocol: smtp+starttls      # smtp+starttls | smtps | smtp
+    from: ""                     # Forgejo <git@example.com>
+    existingSecret: ""           # keys smtp-user and smtp-password
+  ## Any setting of app.ini by its section and name, for example {repository: {DEFAULT_BRANCH: main}}
+  config: {}
+
+ssh:
+  enabled: true
+  ## ClusterIP: only inside the cluster. LoadBalancer or NodePort: git over SSH for people outside.
+  type: ClusterIP
+  host: ""                       # the name people use; empty: exposure.host
+  port: 22                       # the port people use, and that of the service
+  nodePort: null
+  annotations: {}
+
+auth:
+  type: local                    # local: accounts in Forgejo | oidc: also company sign-in. The administrator always works
+  oidc:
+    name: company                # part of the redirect address: https://<host>/user/oauth2/<name>/callback
+    issuer: ""                   # https://keycloak.example.com/realms/main
+    clientId: forgejo
+    existingSecret: ""           # key oidc-client-secret
+    scopes: [openid, profile, email, groups]
+    groupsClaim: groups
+    adminGroup: ""               # its members are administrators
+    allowedGroup: ""             # only its members get in; empty: everybody whom the service knows
+    only: false                  # hide the form for local accounts (the administrator then uses the API)
+
+database:
+  mode: bundled                  # bundled (one PostgreSQL pod) | external
+  type: postgresql               # postgresql | mysql (external; also MariaDB)
+  name: forgejo
+  user: forgejo
+  external:
+    host: ""
+    port: 5432
+    sslMode: prefer              # disable | prefer | require | verify-full
+    existingSecret: ""           # key db-password
+  image:
+    registry: registry.access.redhat.com
+    repository: hi/postgresql
+    tag: "18"
+    digest: ""
+    pullPolicy: IfNotPresent
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {memory: 1Gi}
+
+## Sessions, cache and work queue. none: in Forgejo's own memory and volume, fine for one pod.
+cache:
+  mode: none                     # none | bundled (one Valkey pod) | external
+  external:
+    host: ""
+    port: 6379
+    tls: false
+    existingSecret: ""           # key cache-password
+  image:
+    registry: quay.io
+    repository: hygorhernane/valkey
+    tag: "9.2.2-3"
+    digest: ""
+    pullPolicy: IfNotPresent
+  resources:
+    requests: {cpu: 50m, memory: 64Mi}
+    limits: {memory: 256Mi}
+
+## Large files (Git LFS), attachments, packages and pictures in a bucket instead of the volume. Repositories stay on the volume.
+objectStorage:
+  enabled: false
+  endpoint: ""                   # s3.example.com or s3.example.com:9000, without https://
+  region: us-east-1
+  bucket: ""
+  tls: true
+  existingSecret: ""             # keys as below; a Secret made by an ObjectBucketClaim (OpenShift Data Foundation) fits
+  accessKeyKey: AWS_ACCESS_KEY_ID
+  secretKeyKey: AWS_SECRET_ACCESS_KEY
+
+persistence:
+  data: {storageClass: "", accessMode: ReadWriteOnce, size: 20Gi, existingClaim: ""}
+  database: {storageClass: "", accessMode: ReadWriteOnce, size: 10Gi}
+
+setup:
+  backoffLimit: 6
+
+## Certificate authorities of your own, besides the public ones: for the sign-in service, mirrors, webhooks and the bucket.
+trustedCA:
+  existingConfigMap: ""          # keys that end in .crt or .pem
+  openshift: false               # also those of OpenShift's cluster-wide proxy settings
+
+exposure:
+  type: auto                     # route on OpenShift, ingress elsewhere; or none
+  host: ""                       # required unless type is none
+  annotations: {}
+  tls:
+    enabled: true
+    termination: edge
+  ingress:
+    className: ""
+    tlsSecretName: ""
+
+networkPolicy:
+  enabled: true
+
+monitoring:
+  serviceMonitor:
+    enabled: false               # needs the Prometheus Operator
+    interval: 60s
+  rules:
+    enabled: false               # alerts: down, disk almost full
+  dashboards:
+    enabled: false               # a Grafana dashboard in a ConfigMap, found by its label
+    labels: {grafana_dashboard: "1"}
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+## restricted-v2 compatible; leave the IDs empty on OpenShift. Plain Kubernetes: fsGroup: 65532.
+podSecurityContext: {}
+containerSecurityContext:
+  readOnlyRootFilesystem: true
+
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

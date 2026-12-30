@@ -1,0 +1,30 @@
+apiVersion: v2
+name: opensearch
+description: OpenSearch, the open-source search and log engine, with Dashboards, encryption, sign-in and backups to S3. For OpenShift and any Kubernetes.
+type: application
+version: 0.1.0
+appVersion: "3.10.1"
+kubeVersion: ">=1.29.0-0"
+home: https://github.com/hygorhernane/ocp-charts/tree/main/charts/opensearch
+icon: https://raw.githubusercontent.com/hygorhernane/ocp-charts/main/charts/opensearch/icon.svg
+sources:
+  - https://github.com/hygorhernane/ocp-charts/tree/main/charts/opensearch
+  - https://github.com/hygorhernane/ocp-images/tree/main/apps/opensearch
+  - https://github.com/opensearch-project/OpenSearch
+maintainers:
+  - name: Hygor Hernane
+    url: https://github.com/hygorhernane
+keywords: [opensearch, elasticsearch, search, logs, dashboards, openshift]
+dependencies:
+  - name: common
+    version: 0.1.x
+    repository: file://../common
+annotations:
+  charts.openshift.io/name: OpenSearch
+  charts.openshift.io/provider: Hygor Hernane
+  charts.openshift.io/supportURL: https://github.com/hygorhernane/ocp-charts/issues
+  artifacthub.io/license: Apache-2.0
+  artifacthub.io/containsSecurityUpdates: "false"
+  artifacthub.io/changes: |
+    - kind: added
+      description: First version

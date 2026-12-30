@@ -1,0 +1,36 @@
+{{- $full := include "common.names.fullname" . -}}
+{{- $sel := include "common.labels.selector" (dict "context" $ "component" "server") -}}
+{{- $lab := include "common.labels.standard" (dict "context" $ "component" "server") -}}
+{{- with include "vec.ports" . | fromJsonArray -}}
+# The address for the senders: leads to any pod.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}
+  labels: {{- $lab | nindent 4 }}
+  {{- with $.Values.service.annotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ $.Values.service.type }}
+  ports:
+    {{- range . }}
+    - {name: {{ .name }}, port: {{ .port }}, targetPort: {{ .name }}, protocol: TCP}
+    {{- end }}
+  selector: {{- $sel | nindent 4 }}
+{{- end }}
+---
+# Gives every pod a fixed name, and Prometheus the numbers of each one.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "vec.headless" . }}
+  labels:
+    {{- $lab | nindent 4 }}
+    vector-service: pods
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  ports:
+    - {name: metrics, port: 9598, targetPort: metrics}
+  selector: {{- $sel | nindent 4 }}

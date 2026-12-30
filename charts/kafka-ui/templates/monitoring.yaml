@@ -1,0 +1,62 @@
+{{- $v := .Values -}}{{- $full := include "common.names.fullname" . -}}{{- $m := $v.monitoring -}}{{- $sel := printf "namespace=%q,service=%q" .Release.Namespace $full -}}
+{{- if $m.serviceMonitor.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "web") | nindent 4 }}
+spec:
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "web") | nindent 6 }}
+  endpoints:
+    - {port: numbers, path: /actuator/prometheus, interval: {{ $m.serviceMonitor.interval }}}
+    - {port: numbers, path: /metrics, interval: {{ $m.serviceMonitor.interval }}}      # what it knows about the Kafka clusters
+{{- end }}
+{{- if $m.rules.enabled }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $) | nindent 4 }}
+spec:
+  groups:
+    - name: {{ $full }}
+      rules:
+        - alert: KafkaUiDown
+          expr: {{ printf "absent(up{%s} == 1)" $sel | quote }}
+          for: 5m
+          labels: {severity: warning}
+          annotations: {summary: "Kafka UI {{ $full }} does not answer"}
+        {{- range (include "kui.clusters" . | fromJson).l }}
+        - alert: KafkaClusterOutOfReach
+          expr: {{ printf "absent(broker_count{%s,cluster=%q})" $sel .name | quote }}
+          for: 10m
+          labels: {severity: critical}
+          annotations: {summary: {{ printf "Kafka UI %s cannot reach the Kafka cluster %s, or is not let in" $full .name | quote }}}
+        {{- end }}
+        - alert: KafkaCopiesMissing
+          expr: {{ printf "count by (namespace, service, cluster) (kafka_topic_partition_in_sync_replica{%s} < kafka_topic_partition_replicas{%s}) > 0" $sel $sel | quote }}
+          for: 15m
+          labels: {severity: warning}
+          annotations: {summary: "Kafka cluster {{ `{{ $labels.cluster }}` }}: {{ `{{ $value }}` }} partition(s) have fewer copies than they should"}
+        {{- if $m.rules.maxWaiting }}
+        - alert: KafkaReadersBehind
+          expr: {{ printf "sum by (namespace, service, cluster, consumergroup) (kafka_consumergroup_lag{%s}) > %d" $sel (int64 $m.rules.maxWaiting) | quote }}
+          for: 15m
+          labels: {severity: warning}
+          annotations: {summary: "Kafka cluster {{ `{{ $labels.cluster }}` }}: {{ `{{ $value }}` }} messages wait for the readers {{ `{{ $labels.consumergroup }}` }}"}
+        {{- end }}
+{{- end }}
+{{- if $m.dashboards.enabled }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-dashboard
+  labels:
+    {{- include "common.labels.standard" (dict "context" $) | nindent 4 }}
+    {{- toYaml $m.dashboards.labels | nindent 4 }}
+data:
+  {{ $full }}.json: {{ .Files.Get "files/dashboard.json" | toJson }}
+{{- end }}

@@ -7,6 +7,7 @@ metadata:
   labels: {{- include "common.labels.standard" (dict "context" $ "component" "database") | nindent 4 }}
 spec:
   replicas: 1
+  podManagementPolicy: Parallel      # so that a corrected setting also replaces a pod that never became ready
   serviceName: {{ $name }}
   selector:
     matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "database") | nindent 6 }}

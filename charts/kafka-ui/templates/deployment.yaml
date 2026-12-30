@@ -1,0 +1,136 @@
+{{- $v := .Values -}}{{- $full := include "common.names.fullname" . -}}{{- $l := (include "kui.clusters" . | fromJson).l -}}{{- $a := $v.auth -}}
+{{- $mounts := list -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "web") | nindent 4 }}
+spec:
+  replicas: 1      # who is signed in is only in its memory
+  strategy: {rollingUpdate: {maxUnavailable: 0}}
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "web") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "common.labels.standard" (dict "context" $ "component" "web") | nindent 8 }}
+      annotations:
+        checksum/config: {{ include "kui.config" . | sha256sum }}
+        {{- with $v.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- include "kui.pod" . | nindent 6 }}
+      {{- if include "kui.hasCa" . }}
+      initContainers:
+        - name: authorities
+          image: {{ include "common.images.image" (dict "image" $v.image "context" $) }}
+          imagePullPolicy: {{ $v.image.pullPolicy }}
+          {{- include "common.security.container" . | nindent 10 }}
+          command: [java, -XX:TieredStopAtLevel=1, /config/Trust.java, /trust/authorities.p12, /ca-sources]
+          resources: {requests: {cpu: 100m, memory: 128Mi}, limits: {memory: 384Mi}}
+          volumeMounts:
+            - {name: config, mountPath: /config, readOnly: true}
+            - {name: ca-sources, mountPath: /ca-sources, readOnly: true}
+            - {name: trust, mountPath: /trust}
+            - {name: tmp, mountPath: /tmp}
+      {{- end }}
+      containers:
+        - name: web
+          image: {{ include "common.images.image" (dict "image" $v.image "context" $) }}
+          imagePullPolicy: {{ $v.image.pullPolicy }}
+          {{- include "common.security.container" . | nindent 10 }}
+          command:
+            - java
+            - -XX:MaxRAMPercentage=60
+            - --add-opens=java.rmi/javax.rmi.ssl=ALL-UNNAMED
+            {{- if include "kui.hasCa" . }}
+            - -Djavax.net.ssl.trustStore=/trust/authorities.p12
+            - -Djavax.net.ssl.trustStorePassword=changeit
+            {{- end }}
+            {{- range splitList " " $v.ui.javaOptions }}{{ if . }}
+            - {{ . | quote }}
+            {{- end }}{{ end }}
+            - -jar
+            - /opt/kafka-ui/kafka-ui.jar
+          env:
+            - {name: SPRING_CONFIG_ADDITIONALLOCATION, value: "file:/config/config.yaml"}
+            - {name: TZ, value: {{ $v.ui.timezone | quote }}}
+            {{- if eq $a.type "local" }}
+            - {name: SIGNIN_PASSWORD, valueFrom: {secretKeyRef: {name: {{ include "kui.secret" . }}, key: password}}}
+            {{- else if eq $a.type "oidc" }}
+            - {name: SIGNIN_PASSWORD, valueFrom: {secretKeyRef: {name: {{ $a.oidc.existingSecret }}, key: oidc-client-secret}}}
+            {{- else }}
+            - {name: SIGNIN_PASSWORD, valueFrom: {secretKeyRef: {name: {{ $a.ldap.existingSecret }}, key: ldap-password}}}
+            {{- end }}
+            {{- range $i, $c := $l }}{{ $k := default dict $c.auth }}{{ $t := default "none" $k.type }}
+            {{- if eq $t "tls" }}
+            - {name: KAFKA_{{ $i }}_PASSWORD, valueFrom: {secretKeyRef: {name: {{ $k.existingSecret }}, key: user.password}}}
+            {{- else if ne $t "none" }}
+            {{- if $k.username }}
+            - {name: KAFKA_{{ $i }}_PASSWORD, valueFrom: {secretKeyRef: {name: {{ $k.existingSecret }}, key: password}}}
+            {{- else }}
+            - {name: KAFKA_{{ $i }}_JAAS, valueFrom: {secretKeyRef: {name: {{ $k.existingSecret }}, key: sasl.jaas.config}}}
+            {{- end }}
+            {{- end }}
+            {{- if dig "schemaRegistry" "username" "" $c }}
+            - {name: KAFKA_{{ $i }}_REGISTRY, valueFrom: {secretKeyRef: {name: {{ $c.schemaRegistry.existingSecret }}, key: password}}}
+            {{- end }}
+            {{- range $j, $n := default list $c.connect }}{{ if $n.username }}
+            - {name: KAFKA_{{ $i }}_CONNECT_{{ $j }}, valueFrom: {secretKeyRef: {name: {{ $n.existingSecret }}, key: password}}}
+            {{- end }}{{ end }}
+            {{- end }}
+          {{- with $v.ui.envFrom }}
+          envFrom: {{- toYaml . | nindent 12 }}
+          {{- end }}
+          ports: [{name: http, containerPort: 8080}, {name: numbers, containerPort: 8081}]
+          startupProbe: {httpGet: {path: /actuator/health/liveness, port: numbers}, periodSeconds: 3, failureThreshold: 80}
+          readinessProbe: {httpGet: {path: /actuator/health/readiness, port: numbers}, periodSeconds: 10, timeoutSeconds: 5}
+          livenessProbe: {httpGet: {path: /actuator/health/liveness, port: numbers}, periodSeconds: 20, timeoutSeconds: 5, failureThreshold: 6}
+          lifecycle: {preStop: {sleep: {seconds: 8}}}
+          resources: {{- toYaml (default (dict "requests" (dict "cpu" "250m" "memory" "512Mi") "limits" (dict "memory" "1Gi")) $v.resources) | nindent 12 }}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+            - {name: config, mountPath: /config, readOnly: true}
+            {{- if include "kui.hasCa" . }}
+            - {name: trust, mountPath: /trust, readOnly: true}
+            {{- end }}
+            {{- range $i, $c := $l }}
+            {{- if and (dig "tls" "enabled" false $c) (dig "tls" "caSecret" "" $c) }}
+            - {name: kafka-{{ $i }}-ca, mountPath: /kafka/{{ $i }}/ca, readOnly: true}
+            {{- end }}
+            {{- if eq (dig "auth" "type" "none" $c) "tls" }}
+            - {name: kafka-{{ $i }}-user, mountPath: /kafka/{{ $i }}/user, readOnly: true}
+            {{- end }}
+            {{- end }}
+      volumes:
+        - {name: tmp, emptyDir: {}}
+        - {name: config, configMap: {name: {{ $full }}}}
+        {{- if include "kui.hasCa" . }}
+        - {name: trust, emptyDir: {medium: Memory, sizeLimit: 8Mi}}
+        - name: ca-sources
+          projected:
+            sources:
+              {{- with $v.trustedCA.existingConfigMap }}
+              - configMap: {name: {{ . }}}
+              {{- end }}
+              {{- if $v.trustedCA.openshift }}
+              - configMap: {name: {{ $full }}-trusted-ca, items: [{key: ca-bundle.crt, path: openshift-cluster.crt}]}
+              {{- end }}
+        {{- end }}
+        {{- range $i, $c := $l }}
+        {{- if and (dig "tls" "enabled" false $c) (dig "tls" "caSecret" "" $c) }}
+        - {name: kafka-{{ $i }}-ca, secret: {secretName: {{ $c.tls.caSecret }}, items: [{key: ca.crt, path: ca.crt}]}}
+        {{- end }}
+        {{- if eq (dig "auth" "type" "none" $c) "tls" }}
+        - {name: kafka-{{ $i }}-user, secret: {secretName: {{ $c.auth.existingSecret }}, defaultMode: 0440, items: [{key: user.p12, path: user.p12}]}}
+        {{- end }}
+        {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "web") | nindent 4 }}
+spec:
+  ports: [{name: http, port: 8080, targetPort: http, protocol: TCP}, {name: numbers, port: 8081, targetPort: numbers, protocol: TCP}]
+  selector: {{- include "common.labels.selector" (dict "context" $ "component" "web") | nindent 4 }}

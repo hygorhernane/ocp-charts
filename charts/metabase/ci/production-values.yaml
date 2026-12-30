@@ -1,0 +1,50 @@
+# Tested profile: several pods, database outside, prepared databases, LDAP, e-mail, monitoring.
+size: medium
+ha:
+  enabled: true
+exposure:
+  host: metabase.example.com
+metabase:
+  title: Example & Sons
+  timezone: Europe/Lisbon
+  admin:
+    email: admin@example.com
+  databases:
+    - name: Sales
+      engine: postgres
+      existingSecret: metabase-sales
+      details: {host: postgresql.example.com, port: 5432, dbname: sales, user: reader, ssl: true, ssl-mode: verify-full}
+  settings:
+    start-of-week: monday
+  smtp:
+    enabled: true
+    host: smtp.example.com
+    username: metabase
+    existingSecret: metabase-smtp
+    from: reports@example.com
+auth:
+  type: ldap
+  ldap:
+    host: ldap.example.com
+    bindDn: cn=metabase,ou=services,dc=example,dc=com
+    existingSecret: metabase-ldap
+    userBase: ou=people,dc=example,dc=com
+    groupBase: ou=groups,dc=example,dc=com
+    adminGroup: cn=reports-admins,ou=groups,dc=example,dc=com
+database:
+  mode: external
+  external:
+    host: postgresql.example.com
+    sslMode: verify-full
+    existingSecret: metabase-db
+trustedCA:
+  existingConfigMap: company-ca
+monitoring:
+  metrics:
+    enabled: true
+  serviceMonitor:
+    enabled: true
+  rules:
+    enabled: true
+  dashboards:
+    enabled: true

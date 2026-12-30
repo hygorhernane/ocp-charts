@@ -1,0 +1,222 @@
+## Option names follow CONVENTIONS.md at the repository root.
+
+global:
+  imageRegistry: ""
+  imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+commonLabels: {}
+
+image:
+  registry: quay.io
+  repository: hygorhernane/airflow
+  tag: "3.4.1-3"
+  digest: ""       # pin in production; wins over tag
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+size: small        # small | medium | large; explicit resources of a part win
+
+demo:
+  enabled: false   # an example workflow that runs every ten minutes; as secure as without it
+
+## Where the tasks run:
+##   local       in the scheduler's pod; simple, for few tasks at a time
+##   celery      in worker pods that are always there; quick starts, needs a queue (Valkey)
+##   kubernetes  every task in a pod of its own; needs objectStorage for the logs
+executor: local
+
+airflow:
+  url: ""                    # public address; empty: https://<exposure.host>
+  instanceName: Airflow
+  timezone: UTC
+  admin:                     # with auth.type=local
+    username: admin
+    email: admin@example.com
+    existingSecret: ""       # key admin-password; empty: generated
+  existingSecret: ""         # keys fernet-key, jwt-secret and api-secret-key; empty: generated. Keep fernet-key safe:
+                             # without it, stored passwords cannot be read
+  parallelism: 0             # tasks at the same time, per scheduler; 0: from size
+  jsonLogs: false            # one JSON object per line, for log collectors
+  ## Any setting of airflow.cfg: section, then name. Example: {core: {dags_are_paused_at_creation: "False"}}
+  config: {}
+  ## ConfigMaps and Secrets as environment, for example with AIRFLOW_CONN_<name> and AIRFLOW_VAR_<name>
+  envFrom: []                # [{secretRef: {name: my-connections}}]
+
+auth:
+  type: local                # local: users in Airflow | oidc
+  ## Role of everybody who signs in, besides the groups below: none | viewer | user
+  authenticated: viewer
+  oidc:
+    issuer: ""               # https://keycloak.example.com/realms/main
+    clientId: airflow
+    existingSecret: ""       # key oidc-client-secret
+    scopes: openid profile email
+    usernameClaim: preferred_username
+    groupsClaim: groups
+    adminGroups: []          # members may do everything
+    operatorGroups: []       # members may also change connections and variables
+    userGroups: []           # members may run and stop workflows
+
+## Workflows (DAGs) come from the folder /opt/airflow/dags of your own image, and from the places below.
+dags:
+  git:
+    enabled: false
+    url: ""                  # https://git.example.com/data/dags.git or git@git.example.com:data/dags.git
+    ref: main                # branch or tag
+    subdir: ""               # folder in the repository
+    refreshSeconds: 120
+    existingSecret: ""       # keys username and password (or a token), or ssh-key and known-hosts
+  existingClaim: ""          # a volume with the workflows, mounted at /opt/airflow/dags
+
+apiServer:                   # web pages and API
+  replicaCount: 1
+  resources: {}
+scheduler:
+  replicaCount: 1
+  resources: {}
+dagProcessor:                # reads the workflow files
+  replicaCount: 1            # one is enough, see ha
+  resources: {}
+triggerer:                   # tasks that wait for something without using a worker
+  enabled: true
+  replicaCount: 1
+  resources: {}
+worker:                      # with executor celery or kubernetes
+  replicaCount: 2            # celery
+  concurrency: 8             # celery: tasks at the same time, per pod
+  terminationGracePeriodSeconds: 600      # on a stop, running tasks may take this long to finish (also with executor local)
+  resources: {}
+  ## Workflows may start pods in this namespace (KubernetesPodOperator). Whoever writes workflows can then also use the
+  ## Secrets of this namespace.
+  startPods: false
+
+## Logs of the tasks. Off: on a volume of the pod that ran them. Needed with executor=kubernetes, advised for production.
+objectStorage:
+  enabled: false
+  endpoint: ""               # https://s3.example.com; empty: Amazon S3
+  region: us-east-1
+  bucket: ""
+  prefix: airflow/logs
+  existingSecret: ""         # keys as below; a Secret made by an ObjectBucketClaim (OpenShift Data Foundation) fits
+  accessKeyKey: AWS_ACCESS_KEY_ID
+  secretKeyKey: AWS_SECRET_ACCESS_KEY
+
+database:
+  mode: bundled              # bundled (one PostgreSQL pod) | external
+  type: postgresql
+  name: airflow
+  user: airflow
+  external:
+    host: ""
+    port: 5432
+    sslMode: prefer          # disable | allow | prefer | require
+    existingSecret: ""       # key db-password
+  image:
+    registry: registry.access.redhat.com
+    repository: hi/postgresql
+    tag: "18"
+    digest: ""
+    pullPolicy: IfNotPresent
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {memory: 1Gi}
+
+## The queue of executor=celery.
+cache:
+  mode: bundled              # bundled (one Valkey pod) | external
+  external:
+    host: ""
+    port: 6379
+    tls: false
+    existingSecret: ""       # key cache-password
+  image:
+    registry: quay.io
+    repository: hygorhernane/valkey
+    tag: "9.2.2-3"
+    digest: ""
+    pullPolicy: IfNotPresent
+  resources:
+    requests: {cpu: 50m, memory: 64Mi}
+    limits: {memory: 256Mi}
+
+persistence:
+  database: {storageClass: "", accessMode: ReadWriteOnce, size: 10Gi}
+  logs: {storageClass: "", accessMode: ReadWriteOnce, size: 10Gi}      # per scheduler, worker and triggerer; not with objectStorage
+
+## Removes old runs from the database, which otherwise only grows.
+cleanup:
+  enabled: false
+  schedule: "30 3 * * 0"
+  keepDays: 90
+
+setup:
+  backoffLimit: 6
+
+## Certificate authorities of your own (Git, sign-in, S3), besides the public ones.
+trustedCA:
+  existingConfigMap: ""      # keys that end in .crt or .pem
+  openshift: false           # also those of OpenShift's cluster-wide proxy settings
+
+service:
+  type: ClusterIP
+  port: 8080
+
+exposure:
+  type: auto                 # route on OpenShift, ingress elsewhere; or none
+  host: ""                   # required unless type is none or airflow.url is set
+  annotations: {}
+  tls:
+    enabled: true
+    termination: edge
+  ingress:
+    className: ""
+    tlsSecretName: ""
+
+ha:
+  enabled: false             # two of the web pages, scheduler, triggerer and workers, spread over the nodes. Not of the
+                             # dagProcessor: two can stumble over a new workflow, and running ones go on without it
+
+networkPolicy:
+  enabled: true
+
+monitoring:
+  exporter:
+    enabled: false           # Airflow's own metrics, turned into Prometheus format by a small helper pod
+    image:
+      registry: quay.io
+      repository: hygorhernane/statsd-exporter
+      tag: "0.31.0-2"
+      digest: ""
+      pullPolicy: IfNotPresent
+    resources:
+      requests: {cpu: 10m, memory: 32Mi}
+      limits: {memory: 128Mi}
+  serviceMonitor:
+    enabled: false           # needs exporter.enabled and the Prometheus Operator
+    interval: 30s
+  rules:
+    enabled: false           # alerts: scheduler silent, workflow files with errors, tasks that wait, failed runs
+  dashboards:
+    enabled: false           # a Grafana dashboard in a ConfigMap, found by its label
+    labels: {grafana_dashboard: "1"}
+
+tracing:
+  otlp:
+    endpoint: ""             # OpenTelemetry collector (HTTP): every run becomes a trace, for example http://otel-collector:4318
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+## restricted-v2 compatible; leave the IDs empty on OpenShift. Plain Kubernetes: fsGroup: 65532.
+podSecurityContext: {}
+containerSecurityContext:
+  readOnlyRootFilesystem: true
+
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

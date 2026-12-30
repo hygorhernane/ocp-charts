@@ -1,0 +1,13 @@
+WordPress {{ include "wordpress.version" . }} is being installed in namespace {{ .Release.Namespace }}. The first start takes about a minute.
+
+Site:            {{ include "wordpress.url" . }}
+Administration:  {{ include "wordpress.url" . }}/wp-admin/
+User:            {{ .Values.wordpress.admin.username }}
+Password:        kubectl -n {{ .Release.Namespace }} get secret {{ include "wordpress.adminSecret" . }} -o jsonpath='{.data.admin-password}' | base64 -d
+
+Check:           helm test {{ .Release.Name }} -n {{ .Release.Namespace }}
+Setup log:       kubectl -n {{ .Release.Namespace }} logs -l app.kubernetes.io/instance={{ .Release.Name }},app.kubernetes.io/component=setup
+{{- if not .Values.wordpress.fileMods }}
+
+Plugins and themes come from the values (wordpress.plugins, wordpress.themes). To install them on the web: wordpress.fileMods=true.
+{{- end }}

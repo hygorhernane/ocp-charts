@@ -1,0 +1,52 @@
+{{- $full := include "common.names.fullname" . -}}
+{{- if .Values.demo.enabled }}
+{{- $labels := include "common.labels.standard" (dict "context" $ "component" "demo") }}
+{{- /* The name carries a hash of everything the Job runs with: a Job cannot be changed, only replaced. */}}
+{{- $hash := printf "%s%s%s%s%s" (include "qd.tools.pod" .) (include "qd.tools.container" .) $labels (.Files.Get "files/scripts/demo.py") (.Files.Get "files/scripts/q.py") | sha256sum | trunc 8 }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $full | trunc 48 | trimSuffix "-" }}-demo-{{ $hash }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  backoffLimit: 5
+  template:
+    metadata:
+      labels: {{- $labels | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      {{- include "qd.tools.pod" . | nindent 6 }}
+      containers:
+        - name: demo
+          command: [python3, /scripts/demo.py]
+          {{- include "qd.tools.container" . | nindent 10 }}
+{{- end }}
+{{- if .Values.backup.enabled }}
+{{- $labels := include "common.labels.standard" (dict "context" $ "component" "backup") }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $full | trunc 45 | trimSuffix "-" }}-backup
+  labels: {{- $labels | nindent 4 }}
+spec:
+  schedule: {{ .Values.backup.schedule | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    metadata:
+      labels: {{- $labels | nindent 8 }}
+    spec:
+      backoffLimit: 1
+      template:
+        metadata:
+          labels: {{- $labels | nindent 12 }}
+        spec:
+          restartPolicy: Never
+          {{- include "qd.tools.pod" . | nindent 10 }}
+          containers:
+            - name: backup
+              command: [python3, /scripts/backup.py]
+              {{- include "qd.tools.container" . | nindent 14 }}
+{{- end }}

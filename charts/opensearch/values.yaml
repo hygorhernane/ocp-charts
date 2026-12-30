@@ -1,0 +1,161 @@
+## Option names follow CONVENTIONS.md at the repository root.
+
+global:
+  imageRegistry: ""
+  imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+commonLabels: {}
+
+image:
+  registry: quay.io
+  repository: hygorhernane/opensearch
+  tag: "3.10.1-3"
+  digest: ""       # pin in production; wins over tag
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+## small (1 GB for Java) | medium (4 GB) | large (12 GB), per server; explicit resources and opensearch.heap win.
+size: small
+resources: {}
+
+demo:
+  enabled: false   # example data (a web shop and its access log) with finished dashboards; as secure as without it
+
+ha:
+  enabled: false   # several servers with copies of all data: one may fail, and updates cause no break
+  replicas: 3      # servers; three or more. More can be added at any time
+
+opensearch:
+  ## Secret with admin-password, monitor-user (its value: monitor), monitor-password, dashboards-password and
+  ## cookie-password (32 characters or more). Empty: generated and kept.
+  existingSecret: ""
+  clusterName: ""            # empty: the name of the release
+  heap: ""                   # memory for Java, for example 8g; empty: from size. At most half of the memory limit
+  jsonLogs: false            # one JSON object per line, for log collectors
+  audit: false               # who signed in and what was refused, in the pod's log
+  ## Any setting of opensearch.yml by its own name, for example {search.max_buckets: 20000}
+  config: {}
+
+auth:
+  type: local                # local: users in OpenSearch | oidc: also company sign-in. The user admin always works
+  oidc:
+    issuer: ""               # https://keycloak.example.com/realms/main
+    clientId: opensearch
+    existingSecret: ""       # key oidc-client-secret
+    scopes: openid profile email
+    usernameClaim: preferred_username
+    groupsClaim: groups      # the token must carry it, otherwise nobody gets a role
+    adminGroups: []          # members may do everything
+    readGroups: []           # members may read all data and use Dashboards
+
+## Everything is encrypted, inside too. The chart has its own certificate authority; every server makes its certificate from
+## it at each start.
+tls:
+  existingSecret: ""         # ca.crt and ca.key of an authority of your own; needed with Argo CD. Empty: generated and kept
+  http:
+    ## A certificate of your own for port 9200: tls.crt, tls.key and ca.crt, as cert-manager makes it. It must be valid for
+    ## <release name>.<namespace>.svc. The traffic between the servers keeps using the authority above.
+    existingSecret: ""
+
+dashboards:
+  enabled: true              # OpenSearch Dashboards, the web pages
+  replicaCount: 1
+  image:
+    registry: quay.io
+    repository: hygorhernane/opensearch-dashboards
+    tag: "3.10.0-2"
+    digest: ""
+    pullPolicy: IfNotPresent
+  resources:
+    requests: {cpu: 100m, memory: 512Mi}
+    limits: {memory: 1536Mi}
+  ## Any setting of opensearch_dashboards.yml by its own name
+  config: {}
+
+## Backups, made by OpenSearch itself, into the bucket below.
+backup:
+  enabled: false
+  schedule: "0 2 * * *"      # UTC
+  keepDays: 14
+  indices: "*"               # for example "*,-tmp-*"
+
+objectStorage:
+  endpoint: ""               # https://s3.example.com; empty: Amazon S3
+  region: us-east-1
+  bucket: ""
+  prefix: opensearch
+  existingSecret: ""         # keys as below; a Secret made by an ObjectBucketClaim (OpenShift Data Foundation) fits
+  accessKeyKey: AWS_ACCESS_KEY_ID
+  secretKeyKey: AWS_SECRET_ACCESS_KEY
+
+setup:
+  backoffLimit: 6
+  ## Calls to OpenSearch's API after every install and update: index templates, retention policies, roles.
+  ## What exists already and refuses a second creation stays as it is.
+  requests: []               # [{path: /_index_template/logs, body: {index_patterns: ["logs-*"]}}]
+
+persistence:
+  data: {storageClass: "", accessMode: ReadWriteOnce, size: 30Gi}      # per server; block storage, not NFS
+
+## Certificate authorities of your own for the sign-in service, besides the public ones.
+trustedCA:
+  existingConfigMap: ""      # keys that end in .crt or .pem
+  openshift: false           # also those of OpenShift's cluster-wide proxy settings
+
+service:
+  type: ClusterIP
+  port: 9200
+  annotations: {}
+
+exposure:                    # the web pages
+  type: auto                 # route on OpenShift, ingress elsewhere; or none
+  host: ""                   # required unless type is none or dashboards are off
+  annotations: {}
+  tls:
+    enabled: true
+    termination: edge
+  ingress:
+    className: ""
+    tlsSecretName: ""
+
+apiExposure:                 # the API, for programs outside the cluster
+  enabled: false
+  host: ""
+  ## Route: passthrough shows OpenSearch's own certificate, so programs need its ca.crt; reencrypt shows the router's.
+  termination: reencrypt
+  annotations: {}            # an Ingress must speak HTTPS to the service; for nginx: nginx.ingress.kubernetes.io/backend-protocol: HTTPS
+
+networkPolicy:
+  enabled: true
+  ## Who may use the API. Empty: every pod of the same namespace. Entries as in a NetworkPolicy, for example
+  ## [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: shop}}}]
+  from: []
+  ## Namespaces of the monitoring that reads the metrics (with serviceMonitor.enabled)
+  monitoringNamespaces: [openshift-user-workload-monitoring, openshift-monitoring, monitoring]
+
+monitoring:                  # metrics are part of the server: https://<service>:9200/_prometheus/metrics, user monitor
+  serviceMonitor:
+    enabled: false           # needs the Prometheus Operator
+    interval: 60s
+  rules:
+    enabled: false           # alerts: red, copies missing, server missing, disk or memory almost full, backup failed
+  dashboards:
+    enabled: false           # a Grafana dashboard in a ConfigMap, found by its label
+    labels: {grafana_dashboard: "1"}
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+## restricted-v2 compatible; leave the IDs empty on OpenShift. Plain Kubernetes: fsGroup: 65532.
+podSecurityContext: {}
+containerSecurityContext:
+  readOnlyRootFilesystem: true
+
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

@@ -1,0 +1,30 @@
+apiVersion: v2
+name: airflow
+description: Apache Airflow with sign-in, workflows from Git, and tasks in the scheduler, in workers or in pods of their own. For OpenShift and any Kubernetes.
+type: application
+version: 0.1.0
+appVersion: "3.4.1"
+kubeVersion: ">=1.29.0-0"
+home: https://github.com/hygorhernane/ocp-charts/tree/main/charts/airflow
+icon: https://raw.githubusercontent.com/hygorhernane/ocp-charts/main/charts/airflow/icon.svg
+sources:
+  - https://github.com/hygorhernane/ocp-charts/tree/main/charts/airflow
+  - https://github.com/hygorhernane/ocp-images/tree/main/apps/airflow
+  - https://github.com/apache/airflow
+maintainers:
+  - name: Hygor Hernane
+    url: https://github.com/hygorhernane
+keywords: [airflow, workflow, orchestration, data, etl, openshift]
+dependencies:
+  - name: common
+    version: 0.1.x
+    repository: file://../common
+annotations:
+  charts.openshift.io/name: Apache Airflow
+  charts.openshift.io/provider: Hygor Hernane
+  charts.openshift.io/supportURL: https://github.com/hygorhernane/ocp-charts/issues
+  artifacthub.io/license: Apache-2.0
+  artifacthub.io/containsSecurityUpdates: "false"
+  artifacthub.io/changes: |
+    - kind: added
+      description: First version

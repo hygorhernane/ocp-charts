@@ -1,0 +1,16 @@
+# Tested profile: three servers, encryption, audit log, backups to a bucket, a public address, monitoring.
+size: medium
+ha: {enabled: true}
+tls: {enabled: true}
+qdrant:
+  audit: {enabled: true}
+persistence: {data: {size: 5Gi}}
+snapshots:
+  volume: {size: 5Gi}
+  s3: {enabled: true, endpoint: https://s3.example.com, bucket: qdrant, existingSecret: qdrant-s3}
+backup: {enabled: true}
+exposure: {type: auto, host: qdrant.example.com, tls: {termination: passthrough}}
+monitoring:
+  serviceMonitor: {enabled: true}
+  rules: {enabled: true}
+  dashboards: {enabled: true}

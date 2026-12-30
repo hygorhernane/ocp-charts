@@ -1,0 +1,96 @@
+{{- $full := include "common.names.fullname" . -}}
+{{- if .Values.monitoring.serviceMonitor.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "server") | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "common.labels.selector" (dict "context" $ "component" "server") | nindent 6 }}
+      qdrant-service: pods
+  endpoints:
+    - port: metrics
+      interval: {{ .Values.monitoring.serviceMonitor.interval }}
+      {{- if .Values.tls.enabled }}      # then this port is encrypted too
+      scheme: https
+      tlsConfig:
+        ca: {secret: {name: {{ include "qd.tlsSecret" . }}, key: ca.crt}}
+        serverName: {{ $full }}.{{ .Release.Namespace }}.svc
+      {{- end }}
+{{- end }}
+{{- if .Values.monitoring.rules.enabled }}
+{{- $s := printf "namespace=%q,service=%q" .Release.Namespace (include "qd.headless" .) }}
+{{- $k := printf "namespace=%q,statefulset=%q" .Release.Namespace $full }}
+{{- $n := int (include "qd.replicas" .) }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "server") | nindent 4 }}
+spec:
+  groups:
+    - name: {{ $full }}
+      rules:
+        - alert: QdrantDown
+          expr: {{ printf "kube_statefulset_status_replicas_ready{%s} < %d" $k (add1 (div $n 2)) | quote }}
+          for: 3m
+          labels: {severity: critical}
+          annotations: {summary: "Qdrant {{ $full }}: {{ ternary "too few servers are running to make changes" "it is not running" .Values.ha.enabled }}"}
+        - alert: QdrantNumbersMissing
+          expr: {{ printf "sum(up{%s}) == 0 or absent(up{%s})" $s $s | quote }}
+          for: 10m
+          labels: {severity: warning}
+          annotations: {summary: "Qdrant {{ $full }}: its numbers cannot be read, so the other alerts are blind"}
+        {{- if .Values.ha.enabled }}
+        - alert: QdrantServerMissing
+          expr: {{ printf "kube_statefulset_status_replicas_ready{%s} < %d" $k $n | quote }}
+          for: 10m
+          labels: {severity: warning}
+          annotations: {summary: "Qdrant {{ $full }}: a server is missing"}
+        - alert: QdrantCopiesMissing
+          expr: {{ printf "max by (id) (qdrant_collection_dead_replicas{%s}) > 0" $s | quote }}
+          for: 10m
+          labels: {severity: warning}
+          annotations: {summary: "Qdrant {{ $full }}: the collection {{ "{{ $labels.id }}" }} has copies that are out of order"}
+        {{- end }}
+        - alert: QdrantManyErrors
+          expr: {{ printf "sum(rate(qdrant_rest_responses_total{%s,status=~\"5..\"}[5m])) > 0.05 * sum(rate(qdrant_rest_responses_total{%s}[5m]))" $s $s | quote }}
+          for: 10m
+          labels: {severity: warning}
+          annotations: {summary: "Qdrant {{ $full }}: more than 5% of the answers are errors of the server"}
+        - alert: QdrantMemoryAlmostFull
+          expr: {{ printf "max by (pod) (container_memory_working_set_bytes{namespace=%q,pod=~\"%s-[0-9]+\",container=\"qdrant\"}) / on (pod) max by (pod) (kube_pod_container_resource_limits{namespace=%q,container=\"qdrant\",resource=\"memory\"}) > 0.9" .Release.Namespace $full .Release.Namespace | quote }}
+          for: 10m
+          labels: {severity: warning}
+          annotations: {summary: "Qdrant {{ $full }}: {{ "{{ $labels.pod }}" }} uses more than 90% of its memory. When it is full, the server is stopped"}
+        {{- range $name, $on := dict "data" .Values.persistence.data.enabled "snapshots" .Values.snapshots.volume.enabled }}
+        {{- if $on }}
+        - alert: Qdrant{{ $name | title }}VolumeAlmostFull
+          expr: {{ printf "kubelet_volume_stats_available_bytes{namespace=%q,persistentvolumeclaim=~\"%s-%s-[0-9]+\"} / kubelet_volume_stats_capacity_bytes < 0.15" $.Release.Namespace $name $full | quote }}
+          for: 10m
+          labels: {severity: warning}
+          annotations: {summary: "Qdrant {{ $full }}: less than 15% of the volume {{ "{{ $labels.persistentvolumeclaim }}" }} is free"}
+        {{- end }}
+        {{- end }}
+        {{- if .Values.backup.enabled }}
+        - alert: QdrantBackupFailed
+          expr: {{ printf "max by (job_name) (kube_job_status_failed{namespace=%q,job_name=~\"%s-backup-.+\"}) > 0" .Release.Namespace ($full | trunc 45 | trimSuffix "-") | quote }}
+          labels: {severity: warning}
+          annotations: {summary: "Qdrant {{ $full }}: the backup {{ "{{ $labels.job_name }}" }} failed"}
+        {{- end }}
+{{- end }}
+{{- if .Values.monitoring.dashboards.enabled }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-dashboard
+  labels:
+    {{- include "common.labels.standard" (dict "context" $ "component" "server") | nindent 4 }}
+    {{- toYaml .Values.monitoring.dashboards.labels | nindent 4 }}
+data:
+  {{ $full }}.json: {{ .Files.Get "files/dashboard.json" | toJson }}
+{{- end }}

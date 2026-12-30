@@ -1,0 +1,71 @@
+{{- include "renovate.validate" . -}}
+{{- $v := .Values -}}{{- $full := include "common.names.fullname" . -}}
+{{- $p := get (dict "small" (list "250m" "512Mi" "2Gi") "medium" (list "500m" "1Gi" "4Gi") "large" (list "2" "2Gi" "8Gi")) $v.size -}}
+{{- if include "renovate.runs" . }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "run") | nindent 4 }}
+spec:
+  schedule: {{ $v.schedule | quote }}
+  timeZone: {{ $v.timezone | quote }}
+  suspend: {{ $v.suspend }}
+  concurrencyPolicy: Forbid      # two at once would work on the same merge requests
+  startingDeadlineSeconds: 600
+  successfulJobsHistoryLimit: {{ $v.history.successful }}
+  failedJobsHistoryLimit: {{ $v.history.failed }}
+  jobTemplate:
+    metadata:
+      labels: {{- include "common.labels.standard" (dict "context" $ "component" "run") | nindent 8 }}
+    spec:
+      backoffLimit: 0            # the next run is the second try
+      activeDeadlineSeconds: {{ mul $v.timeoutMinutes 60 }}
+      template:
+        metadata:
+          labels: {{- include "common.labels.standard" (dict "context" $ "component" "run") | nindent 12 }}
+          {{- with $v.podAnnotations }}
+          annotations: {{- toYaml . | nindent 12 }}
+          {{- end }}
+        spec:
+          {{- include "renovate.pod" . | nindent 10 }}
+          containers:
+            - name: renovate
+              {{- include "renovate.container" . | nindent 14 }}
+              command: [node, /scripts/run.cjs]
+              env: {{- include "renovate.env" . | nindent 16 }}
+              {{- with $v.renovate.envFrom }}
+              envFrom: {{- toYaml . | nindent 16 }}
+              {{- end }}
+              resources:
+                {{- if $v.resources }}
+                {{- toYaml $v.resources | nindent 16 }}
+                {{- else }}
+                requests: {cpu: {{ index $p 0 | quote }}, memory: {{ index $p 1 }}}
+                limits: {memory: {{ index $p 2 }}}
+                {{- end }}
+              volumeMounts:
+                {{- include "renovate.mounts" . | nindent 16 }}
+                {{- if $v.persistence.cache.enabled }}
+                - {name: cache, mountPath: /cache}
+                {{- end }}
+          volumes:
+            {{- include "renovate.volumes" . | nindent 12 }}
+            {{- if $v.persistence.cache.enabled }}
+            - {name: cache, persistentVolumeClaim: {claimName: {{ $full }}-cache}}
+            {{- end }}
+{{- end }}
+{{- if and (include "renovate.runs" .) $v.persistence.cache.enabled }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $full }}-cache
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "run") | nindent 4 }}
+spec:
+  accessModes: [{{ $v.persistence.cache.accessMode }}]
+  {{- with $v.persistence.cache.storageClass }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources: {requests: {storage: {{ $v.persistence.cache.size }}}}
+{{- end }}

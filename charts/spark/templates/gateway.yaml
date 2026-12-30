@@ -1,0 +1,119 @@
+{{- $v := .Values -}}{{- $full := include "common.names.fullname" . -}}{{- $x := $v.exposure -}}{{- $type := include "common.exposure.type" . -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $full }}-gateway
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "gateway") | nindent 4 }}
+spec:
+  replicas: 1
+  strategy: {rollingUpdate: {maxUnavailable: 0}}
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "gateway") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "common.labels.standard" (dict "context" $ "component" "gateway") | nindent 8 }}
+      annotations:
+        checksum/settings: {{ printf "%s%s%s" (tpl (.Files.Get "files/gateway.conf") .) (toJson $v.tls) $v.connect.exposure.host | sha256sum }}
+        {{- with $v.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- include "spark.pod" . | nindent 6 }}
+      initContainers:
+        - name: password
+          {{- include "spark.container" . | nindent 10 }}
+          command: [bash, /scripts/gateway.sh]
+          env: [{name: UI_USER, value: {{ $v.ui.user | quote }}}]
+          resources: {requests: {cpu: 10m, memory: 16Mi}, limits: {memory: 64Mi}}
+          volumeMounts:
+            - {name: scripts, mountPath: /scripts, readOnly: true}
+            - {name: secrets, mountPath: /secrets, readOnly: true}
+            - {name: auth, mountPath: /auth}
+      containers:
+        - name: nginx
+          image: {{ include "common.images.image" (dict "image" $v.ui.nginx.image "context" $) }}
+          imagePullPolicy: {{ $v.ui.nginx.image.pullPolicy }}
+          {{- include "common.security.container" . | nindent 10 }}
+          ports: [{name: http, containerPort: 8080}{{ if $v.connect.enabled }}, {name: grpc, containerPort: 15002}{{ end }}]
+          readinessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 5}
+          livenessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 20}
+          lifecycle: {preStop: {sleep: {seconds: 8}}}
+          resources: {requests: {cpu: 20m, memory: 32Mi}, limits: {memory: 256Mi}}
+          volumeMounts:
+            - {name: web, mountPath: /etc/nginx/conf.d, readOnly: true}
+            - {name: auth, mountPath: /auth, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+            {{- if $v.connect.enabled }}
+            - {name: tls, mountPath: /tls, readOnly: true}
+            {{- end }}
+      volumes:
+        - {name: tmp, emptyDir: {}}
+        - {name: auth, emptyDir: {medium: Memory, sizeLimit: 1Mi}}
+        - {name: web, configMap: {name: {{ $full }}-gateway}}
+        - {name: scripts, configMap: {name: {{ $full }}-scripts}}
+        - {name: secrets, secret: {secretName: {{ include "spark.secret" . }}, defaultMode: 0440, items: [{key: ui-password, path: ui-password}]}}
+        {{- if $v.connect.enabled }}
+        - {name: tls, secret: {secretName: {{ include "spark.tlsSecret" . }}, defaultMode: 0440, items: [{key: tls.crt, path: tls.crt}, {key: tls.key, path: tls.key}]}}
+        {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}-gateway
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "gateway") | nindent 4 }}
+spec:
+  ports: [{name: http, port: 8080, targetPort: http, protocol: TCP}{{ if $v.connect.enabled }}, {name: grpc, port: 15002, targetPort: grpc, protocol: TCP}{{ end }}]
+  selector: {{- include "common.labels.selector" (dict "context" $ "component" "gateway") | nindent 4 }}
+{{- if eq $type "route" }}
+---
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "gateway") | nindent 4 }}
+  annotations: {{- toYaml (merge (deepCopy $x.annotations) (dict "haproxy.router.openshift.io/timeout" "2m") (ternary (dict "haproxy.router.openshift.io/hsts_header" "max-age=31536000") (dict) $x.tls.enabled)) | nindent 4 }}
+spec:
+  host: {{ $x.host }}
+  to: {kind: Service, name: {{ $full }}-gateway}
+  port: {targetPort: http}
+  {{- if $x.tls.enabled }}
+  tls: {termination: {{ $x.tls.termination }}, insecureEdgeTerminationPolicy: Redirect}
+  {{- end }}
+{{- if $v.connect.exposure.host }}
+---
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: {{ $full }}-connect
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "gateway") | nindent 4 }}
+  annotations: {{- toYaml (merge (deepCopy $v.connect.exposure.annotations) (dict "haproxy.router.openshift.io/timeout-tunnel" "24h")) | nindent 4 }}
+spec:
+  host: {{ $v.connect.exposure.host }}
+  to: {kind: Service, name: {{ $full }}-gateway}
+  port: {targetPort: grpc}
+  tls: {termination: passthrough, insecureEdgeTerminationPolicy: None}
+{{- end }}
+{{- else if eq $type "ingress" }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "gateway") | nindent 4 }}
+  {{- with $x.annotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with $x.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  {{- if and $x.tls.enabled $x.ingress.tlsSecretName }}
+  tls: [{hosts: [{{ $x.host | quote }}], secretName: {{ $x.ingress.tlsSecretName }}}]
+  {{- end }}
+  rules:
+    - host: {{ $x.host | quote }}
+      http: {paths: [{path: /, pathType: Prefix, backend: {service: {name: {{ $full }}-gateway, port: {name: http}}}}]}
+{{- if $v.connect.exposure.host }}
+{{- fail "connect.exposure.host works with OpenShift Routes only: an Ingress cannot pass the encryption on in a standard way. Make your own Ingress or LoadBalancer Service for port 15002 of the gateway" }}
+{{- end }}
+{{- end }}

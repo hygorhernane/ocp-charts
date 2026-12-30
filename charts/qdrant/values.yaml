@@ -1,0 +1,124 @@
+## Option names follow CONVENTIONS.md at the repository root.
+
+global:
+  imageRegistry: ""
+  imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+commonLabels: {}
+
+image:
+  registry: quay.io
+  repository: hygorhernane/qdrant
+  tag: "1.21.0-2"
+  digest: ""                     # pin in production; wins over tag
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+## small, medium or large: memory and processors; explicit resources win. Keep a processor limit in them: Qdrant starts one
+## worker for every processor it may use, and on a big node without a limit that costs much memory.
+size: small
+resources: {}
+
+demo:
+  enabled: false                 # twelve coffees with their taste as numbers, to try the search; as secure as without it
+
+ha:
+  enabled: false                 # several servers. Can be switched on later; see the README for the way back
+  replicas: 3
+  copies: 2                      # how many servers keep each part of a new collection, unless its maker says otherwise
+
+qdrant:
+  ## Secret with the keys api-key (may do everything) and read-only-api-key. Empty: generated and kept.
+  existingSecret: ""
+  ## Lets programs sign in with tokens of their own, limited to certain collections. They are signed with the api-key.
+  tokens: true
+  recoverFromUrl: false          # true: backups may be fetched from any address the server can reach, also internal ones
+  cors: false                    # true: web pages of other addresses may call Qdrant from the browser
+  audit:
+    enabled: false               # writes who did what to files on the storage volume
+    keepDays: 30
+  config: {}                     # any other setting of Qdrant, for example {storage: {optimizers: {indexing_threshold_kb: 20000}}}
+
+tls:
+  enabled: false                 # encrypts the connections of clients. Between the servers it is always on
+  ## Secret with tls.crt, tls.key and ca.crt (cert-manager makes one, for server and client use). Empty: the chart makes its own.
+  existingSecret: ""
+  extraHosts: []                 # further names for the chart's own certificate
+
+persistence:
+  data:
+    enabled: true                # false: everything is gone after a restart (not with ha.enabled)
+    storageClass: ""             # fast block storage, never a shared file system
+    accessMode: ReadWriteOnce
+    size: 10Gi
+
+## Where snapshots, Qdrant's backups, are kept.
+snapshots:
+  volume:
+    enabled: true                # a volume of their own for each server; also needed for a moment when they go to a bucket
+    storageClass: ""
+    accessMode: ReadWriteOnce
+    size: 10Gi
+  s3:
+    enabled: false
+    endpoint: ""                 # empty: Amazon
+    region: us-east-1
+    bucket: ""
+    existingSecret: ""           # keys AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY
+
+backup:
+  enabled: false                 # a snapshot of every collection on every server, by a schedule
+  schedule: "15 2 * * *"
+  keep: 7                        # for each collection and server; older ones are deleted
+
+exposure:                        # a public address for the API and the web page /dashboard. Not for gRPC
+  type: none                     # auto: route on OpenShift, ingress elsewhere
+  host: ""
+  annotations: {}
+  tls:
+    enabled: true
+    termination: edge            # edge, or passthrough with tls.enabled
+  ingress:
+    className: ""
+    tlsSecretName: ""
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+## restricted-v2 compatible; leave the IDs empty on OpenShift. Plain Kubernetes: fsGroup: 1001.
+podSecurityContext: {}
+containerSecurityContext:
+  readOnlyRootFilesystem: true
+
+networkPolicy:
+  enabled: true
+  ## Who may connect. Empty: every pod of the same namespace. Entries as in a NetworkPolicy, for example
+  ## [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: shop}}}]
+  from: []
+
+monitoring:
+  serviceMonitor:
+    enabled: false               # needs the Prometheus Operator. Opens port 6340 with the numbers, which has no password
+    interval: 30s
+  rules:
+    enabled: false               # alerts: down, a server missing, volume almost full, copies not in order, backup failed
+  dashboards:
+    enabled: false               # a Grafana dashboard in a ConfigMap, found by its label
+    labels: {grafana_dashboard: "1"}
+
+tools:                           # Python for the demo, the backup and helm test
+  image:
+    registry: registry.access.redhat.com
+    repository: hi/python
+    tag: "3.13"
+    digest: ""
+    pullPolicy: IfNotPresent
+
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

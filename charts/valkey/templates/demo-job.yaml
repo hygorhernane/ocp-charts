@@ -1,0 +1,40 @@
+{{- define "valkey.demo.podSpec" -}}
+restartPolicy: Never
+serviceAccountName: {{ include "common.names.serviceAccount" . }}
+automountServiceAccountToken: false
+enableServiceLinks: false
+{{- include "common.images.pullSecrets" . | nindent 0 }}
+{{- include "common.security.pod" . | nindent 0 }}
+containers:
+  - name: demo
+    image: {{ include "common.images.image" (dict "image" .Values.image "context" $) }}
+    imagePullPolicy: {{ .Values.image.pullPolicy }}
+    {{- include "common.security.container" . | nindent 4 }}
+    command: [sh, /scripts/demo.sh]
+    env: {{- include "valkey.env" . | nindent 6 }}
+    resources:
+      requests: {cpu: 10m, memory: 32Mi}
+      limits: {memory: 128Mi}
+    volumeMounts:
+      {{- include "valkey.mounts" . | nindent 6 }}
+      - {name: tmp, mountPath: /tmp}
+volumes:
+  {{- include "valkey.volumes" . | nindent 2 }}
+  - {name: tmp, emptyDir: {}}
+{{- end -}}
+{{- if .Values.demo.enabled }}
+{{- /* The name carries a hash of everything the Job runs with: a Job cannot be changed, only replaced. */ -}}
+{{- $spec := include "valkey.demo.podSpec" . -}}
+{{- $labels := include "common.labels.standard" (dict "context" $ "component" "demo") }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "common.names.fullname" . }}-demo-{{ printf "%s%s%s" $spec $labels (.Files.Get "files/scripts/demo.sh") | sha256sum | trunc 8 }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  backoffLimit: 5
+  template:
+    metadata:
+      labels: {{- $labels | nindent 8 }}
+    spec: {{- $spec | nindent 6 }}
+{{- end }}

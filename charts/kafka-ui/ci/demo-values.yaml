@@ -1,0 +1,5 @@
+# Tested profile: the demo, with a Kafka of its own.
+demo:
+  enabled: true
+exposure:
+  host: kafka-ui.example.com

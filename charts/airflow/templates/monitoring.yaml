@@ -1,0 +1,107 @@
+{{- $full := include "common.names.fullname" . -}}
+{{- $m := .Values.monitoring -}}
+{{- if $m.exporter.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-metrics
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "metrics") | nindent 4 }}
+data:
+  mapping.yaml: |
+    {{- .Files.Get "files/statsd-mapping.yaml" | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $full }}-metrics
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "metrics") | nindent 4 }}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}      # two at once would each see half of the numbers
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "metrics") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "common.labels.standard" (dict "context" $ "component" "metrics") | nindent 8 }}
+      annotations:
+        checksum/mapping: {{ .Files.Get "files/statsd-mapping.yaml" | sha256sum }}
+    spec:
+      {{- include "airflow.pod" (dict "context" $ "account" (include "common.names.serviceAccount" .) "token" false) | nindent 6 }}
+      containers:
+        - name: exporter
+          image: {{ include "common.images.image" (dict "image" $m.exporter.image "context" $) }}
+          imagePullPolicy: {{ $m.exporter.image.pullPolicy }}
+          {{- include "common.security.container" . | nindent 10 }}
+          args: [--statsd.mapping-config=/config/mapping.yaml, "--statsd.listen-udp=:9125", --statsd.listen-tcp=]
+          ports: [{name: metrics, containerPort: 9102}, {name: statsd, containerPort: 9125, protocol: UDP}]
+          readinessProbe: {httpGet: {path: /-/ready, port: metrics}, periodSeconds: 10}
+          livenessProbe: {httpGet: {path: /-/healthy, port: metrics}, periodSeconds: 20}
+          resources: {{- toYaml $m.exporter.resources | nindent 12 }}
+          volumeMounts: [{name: config, mountPath: /config, readOnly: true}]
+      volumes: [{name: config, configMap: {name: {{ $full }}-metrics}}]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}-metrics
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "metrics") | nindent 4 }}
+spec:
+  ports: [{name: metrics, port: 9102, targetPort: metrics}, {name: statsd, port: 9125, targetPort: statsd, protocol: UDP}]
+  selector: {{- include "common.labels.selector" (dict "context" $ "component" "metrics") | nindent 4 }}
+{{- end }}
+{{- if $m.serviceMonitor.enabled }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "metrics") | nindent 4 }}
+spec:
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "metrics") | nindent 6 }}
+  endpoints: [{port: metrics, interval: {{ $m.serviceMonitor.interval }}}]
+{{- end }}
+{{- if $m.rules.enabled }}
+{{- $s := printf "namespace=%q,service=%q" .Release.Namespace (printf "%s-metrics" $full) }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "metrics") | nindent 4 }}
+spec:
+  groups:
+    - name: {{ $full }}
+      rules:
+        - alert: AirflowSchedulerSilent
+          expr: {{ printf "(sum(rate(airflow_scheduler_heartbeat{%s}[5m])) or vector(0)) == 0" $s | quote }}
+          for: 5m
+          labels: {severity: critical}
+          annotations: {summary: "Airflow {{ $full }}: no scheduler has reported for five minutes, nothing is started"}
+        - alert: AirflowWorkflowFilesWithErrors
+          expr: {{ printf "max(airflow_dag_processing_import_errors{%s}) > 0" $s | quote }}
+          for: 10m
+          labels: {severity: warning}
+          annotations: {summary: "Airflow {{ $full }}: {{`{{ $value }}`}} workflow files cannot be read"}
+        - alert: AirflowTasksWait
+          expr: {{ printf "max(airflow_scheduler_tasks_starving{%s}) > 0" $s | quote }}
+          for: 30m
+          labels: {severity: warning}
+          annotations: {summary: "Airflow {{ $full }}: tasks have waited for a free place for half an hour"}
+        - alert: AirflowRunsFail
+          expr: {{ printf "sum by (dag_id) (increase(airflow_dagrun_duration_count{%s,state=\"failed\"}[1h])) > 0" $s | quote }}
+          labels: {severity: warning}
+          annotations: {summary: "Airflow {{ $full }}: workflow {{`{{ $labels.dag_id }}`}} failed in the last hour"}
+{{- end }}
+{{- if $m.dashboards.enabled }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-dashboard
+  labels:
+    {{- include "common.labels.standard" (dict "context" $ "component" "metrics") | nindent 4 }}
+    {{- toYaml $m.dashboards.labels | nindent 4 }}
+data:
+  {{ $full }}.json: {{ .Files.Get "files/dashboard.json" | toJson }}
+{{- end }}

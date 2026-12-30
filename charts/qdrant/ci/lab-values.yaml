@@ -1,0 +1,3 @@
+# Tested profile: one server.
+persistence: {data: {size: 2Gi}}
+snapshots: {volume: {size: 2Gi}}

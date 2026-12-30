@@ -1,0 +1,63 @@
+{{- $full := include "common.names.fullname" . -}}
+{{- if .Values.monitoring.serviceMonitor.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "web") | nindent 4 }}
+spec:
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "web") | nindent 6 }}
+  endpoints:
+    - port: http
+      path: /prometheus/
+      interval: {{ .Values.monitoring.serviceMonitor.interval }}
+      basicAuth:
+        username: {name: {{ $full }}, key: metrics-user}
+        password: {name: {{ $full }}, key: metrics-password}
+{{- end }}
+{{- if .Values.monitoring.rules.enabled }}
+{{- $s := printf "namespace=%q,service=%q" .Release.Namespace $full }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "web") | nindent 4 }}
+spec:
+  groups:
+    - name: {{ $full }}
+      rules:
+        - alert: JenkinsDown
+          expr: {{ printf "absent(up{%s} == 1)" $s | quote }}
+          for: 10m
+          labels: {severity: critical}
+          annotations: {summary: "Jenkins {{ $full }} does not answer"}
+        - alert: JenkinsMemoryAlmostFull
+          expr: {{ printf "vm_memory_heap_usage{%s} > 0.9" $s | quote }}
+          for: 15m
+          labels: {severity: warning}
+          annotations: {summary: "Jenkins {{ $full }} uses more than 90% of its Java memory: choose a larger size"}
+        - alert: JenkinsBuildsWait
+          expr: {{ printf "jenkins_queue_stuck_value{%s} > 0" $s | quote }}
+          for: 15m
+          labels: {severity: warning}
+          annotations: {summary: "Jenkins {{ $full }}: builds wait and no agent takes them"}
+        - alert: JenkinsDiskAlmostFull
+          expr: {{ printf "kubelet_volume_stats_available_bytes{namespace=%q,persistentvolumeclaim=%q} / kubelet_volume_stats_capacity_bytes{namespace=%q,persistentvolumeclaim=%q} < 0.1" .Release.Namespace (default (printf "%s-data" $full) .Values.persistence.data.existingClaim) .Release.Namespace (default (printf "%s-data" $full) .Values.persistence.data.existingClaim) | quote }}
+          for: 15m
+          labels: {severity: warning}
+          annotations: {summary: "Jenkins {{ $full }}: less than 10% of the volume is free"}
+{{- end }}
+{{- if .Values.monitoring.dashboards.enabled }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-dashboard
+  labels:
+    {{- include "common.labels.standard" (dict "context" $ "component" "web") | nindent 4 }}
+    {{- toYaml .Values.monitoring.dashboards.labels | nindent 4 }}
+data:
+  {{ $full }}.json: {{ .Files.Get "files/dashboard.json" | toJson }}
+{{- end }}

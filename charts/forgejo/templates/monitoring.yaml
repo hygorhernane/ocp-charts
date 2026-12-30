@@ -1,0 +1,51 @@
+{{- $full := include "common.names.fullname" . -}}{{- $m := .Values.monitoring -}}
+{{- if $m.serviceMonitor.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "web") | nindent 4 }}
+spec:
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "web") | nindent 6 }}
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: {{ $m.serviceMonitor.interval }}
+      authorization: {type: Bearer, credentials: {name: {{ include "forgejo.secret" . }}, key: metrics-token}}
+{{- end }}
+{{- if $m.rules.enabled }}
+{{- $c := default (printf "%s-data" $full) .Values.persistence.data.existingClaim }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "web") | nindent 4 }}
+spec:
+  groups:
+    - name: {{ $full }}
+      rules:
+        - alert: ForgejoDown
+          expr: {{ printf "absent(up{namespace=%q,service=%q} == 1)" .Release.Namespace $full | quote }}
+          for: 10m
+          labels: {severity: critical}
+          annotations: {summary: "Forgejo {{ $full }} does not answer"}
+        - alert: ForgejoDiskAlmostFull
+          expr: {{ printf "kubelet_volume_stats_available_bytes{namespace=%q,persistentvolumeclaim=%q} / kubelet_volume_stats_capacity_bytes{namespace=%q,persistentvolumeclaim=%q} < 0.1" .Release.Namespace $c .Release.Namespace $c | quote }}
+          for: 15m
+          labels: {severity: warning}
+          annotations: {summary: "Forgejo {{ $full }}: less than 10% of the volume is free"}
+{{- end }}
+{{- if $m.dashboards.enabled }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-dashboard
+  labels:
+    {{- include "common.labels.standard" (dict "context" $ "component" "web") | nindent 4 }}
+    {{- toYaml $m.dashboards.labels | nindent 4 }}
+data:
+  {{ $full }}.json: {{ .Files.Get "files/dashboard.json" | toJson }}
+{{- end }}

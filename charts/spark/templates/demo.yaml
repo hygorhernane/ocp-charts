@@ -1,0 +1,29 @@
+{{- if .Values.demo.enabled }}
+{{- $v := .Values -}}{{- $full := include "common.names.fullname" . }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $full }}-demo-{{ printf "%s%s%s" (.Files.Get "files/demo/sales.py") (.Files.Get "files/scripts/start.sh") (toJson $v.image) | sha256sum | trunc 8 }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "demo") | nindent 4 }}
+spec:
+  backoffLimit: 4
+  activeDeadlineSeconds: 900
+  template:
+    metadata:
+      labels: {{- include "common.labels.standard" (dict "context" $ "component" "demo") | nindent 8 }}
+    spec:
+      {{- include "spark.pod" . | nindent 6 }}
+      restartPolicy: Never
+      containers:
+        - name: demo
+          {{- include "spark.container" . | nindent 10 }}
+          command: [bash, /scripts/start.sh, run, --executor-memory, 512m, /demo/sales.py]
+          env: {{- include "spark.env" . | nindent 12 }}
+          resources: {requests: {cpu: 250m, memory: 768Mi}, limits: {memory: 2Gi}}
+          volumeMounts:
+            {{- include "spark.mounts" . | nindent 12 }}
+            - {name: demo, mountPath: /demo, readOnly: true}
+      volumes:
+        {{- include "spark.volumes" (dict "context" $ "keys" (list "auth-secret")) | nindent 8 }}
+        - {name: demo, configMap: {name: {{ $full }}-demo}}
+{{- end }}

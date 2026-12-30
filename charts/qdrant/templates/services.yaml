@@ -1,0 +1,33 @@
+{{- $full := include "common.names.fullname" . -}}
+{{- $sel := include "common.labels.selector" (dict "context" $ "component" "server") -}}
+{{- $lab := include "common.labels.standard" (dict "context" $ "component" "server") -}}
+# The address for the programs: leads to any server, and every server knows where the data is.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}
+  labels: {{- $lab | nindent 4 }}
+spec:
+  ports:
+    - {name: http, port: 6333, targetPort: http, protocol: TCP}
+    - {name: grpc, port: 6334, targetPort: grpc, protocol: TCP}
+  selector: {{- $sel | nindent 4 }}
+---
+# Gives every server a fixed name; also for servers that are not ready, because they must find each other to become ready.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "qd.headless" . }}
+  labels:
+    {{- $lab | nindent 4 }}
+    qdrant-service: pods
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  ports:
+    - {name: http, port: 6333, targetPort: http}
+    - {name: p2p, port: 6335, targetPort: p2p}
+    {{- if .Values.monitoring.serviceMonitor.enabled }}
+    - {name: metrics, port: 6340, targetPort: metrics}
+    {{- end }}
+  selector: {{- $sel | nindent 4 }}

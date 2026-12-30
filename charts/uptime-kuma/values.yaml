@@ -1,0 +1,118 @@
+## Option names follow CONVENTIONS.md at the repository root.
+
+global:
+  imageRegistry: ""
+  imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+commonLabels: {}
+
+image:
+  registry: quay.io
+  repository: hygorhernane/uptime-kuma
+  tag: "2.5.13-3"
+  digest: ""       # pin in production; wins over tag
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+size: small        # small (about 50 monitors), medium (some hundreds) or large; explicit resources win
+resources: {}
+
+demo:
+  enabled: false   # a small shop to watch, with one service that is broken on purpose, and its status page; as secure as without it
+
+kuma:
+  admin:
+    user: admin
+    existingSecret: ""           # keys admin-user and admin-password; empty: generated and kept. The Secret wins at every start
+  timezone: ""                   # for example America/Sao_Paulo; empty: that of the first browser that signs in
+  ## What to watch. "name" identifies a monitor; everything else by Uptime Kuma's own names. The README has examples.
+  monitors: []
+  #  - name: Shop
+  #    type: http                # http | keyword | json-query | port | dns | postgres | mysql | redis | mongodb | mqtt | smtp | group | ...
+  #    url: https://shop.example.com/
+  #    interval: 60              # seconds
+  #    maxretries: 2             # failed tries before it counts as down
+  #    group: Customers          # made when it does not exist
+  #    tags: {team: web}
+  #    notifications: [Operations]
+  ## Whom to tell. "type" and its fields by Uptime Kuma's own names.
+  notifications: []
+  #  - name: Operations
+  #    type: smtp
+  #    isDefault: true           # for every monitor that names none
+  #    smtpHost: mail.example.com
+  #    smtpPort: 587
+  #    smtpUsername: kuma
+  #    smtpPassword: $(MAIL_PASSWORD)
+  #    smtpFrom: kuma@example.com
+  #    smtpTo: operations@example.com
+  ## Pages that everybody can see without signing in.
+  statusPages: []
+  #  - slug: public              # the address: /status/public
+  #    title: Our services
+  #    groups:
+  #      - {name: Customers, monitors: [Shop]}
+  variables:
+    existingSecret: ""           # $(NAME) in the lists above is replaced with the key NAME of this Secret; write $$(NAME) for the text itself
+  ## Uptime Kuma's general settings by their own names, for example {entryPage: statusPage-public, keepDataPeriodDays: 90}
+  settings: {}
+
+database:
+  mode: sqlite                   # sqlite: a file on the volume | external: a MariaDB of yours, for many monitors. Cannot be changed later
+  external:
+    host: ""
+    port: 3306
+    name: kuma
+    user: kuma
+    tls: false                   # encrypted, and the certificate is checked against trustedCA and the public authorities
+    existingSecret: ""           # key db-password
+
+persistence:
+  data: {storageClass: "", accessMode: ReadWriteOnce, size: 4Gi, existingClaim: ""}     # block storage; SQLite is not safe on NFS
+
+## Certificate authorities of your own, besides the public ones: for the pages and services to watch, mail and the database.
+trustedCA:
+  existingConfigMap: ""          # keys that end in .crt or .pem
+  openshift: false               # also those of OpenShift's cluster-wide proxy settings
+
+exposure:
+  type: auto                     # route on OpenShift, ingress elsewhere; or none
+  host: ""                       # required unless type is none
+  annotations: {}
+  tls:
+    enabled: true
+    termination: edge
+  ingress:
+    className: ""
+    tlsSecretName: ""
+
+networkPolicy:
+  enabled: true
+
+monitoring:                      # /metrics is on the web port and wants the administrator's password
+  serviceMonitor:
+    enabled: false               # needs the Prometheus Operator
+    interval: 60s
+  rules:
+    enabled: false               # alerts: Uptime Kuma down, disk almost full; with serviceMonitor also monitor down, certificate ends soon
+    certificateDays: 14
+  dashboards:
+    enabled: false               # a Grafana dashboard in a ConfigMap, found by its label; needs serviceMonitor
+    labels: {grafana_dashboard: "1"}
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+## restricted-v2 compatible; leave the IDs empty on OpenShift. Plain Kubernetes: fsGroup: 65532.
+podSecurityContext: {}
+containerSecurityContext:
+  readOnlyRootFilesystem: true
+
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

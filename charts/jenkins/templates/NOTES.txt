@@ -1,0 +1,26 @@
+{{- $full := include "common.names.fullname" . -}}
+Jenkins is being installed in namespace {{ .Release.Namespace }}. The first start takes about a minute.
+
+Address:  {{ include "jenkins.url" . }}
+{{- if eq .Values.auth.type "local" }}
+User:     {{ .Values.jenkins.admin.username }}
+Password: kubectl -n {{ .Release.Namespace }} get secret {{ include "jenkins.adminSecret" . }} -o jsonpath='{.data.admin-password}' | base64 -d
+{{- else }}
+Sign-in:  {{ .Values.auth.oidc.issuer }}; its redirect address must be {{ include "jenkins.url" . }}/securityRealm/finishLogin
+{{- end }}
+
+Check:    helm test {{ .Release.Name }} -n {{ .Release.Namespace }}
+{{- if .Values.demo.enabled }}
+
+Demo: open {{ include "jenkins.url" . }}/job/demo/job/first-pipeline/ and watch the first run. Not for production.
+{{- end }}
+{{- if and .Values.agents.enabled (eq (include "jenkins.agentNamespace" .) .Release.Namespace) }}
+
+Builds run in this namespace. Who may write pipelines can read the Secrets here. For production, make a
+second namespace and set agents.namespace.
+{{- end }}
+{{- if and (eq .Values.auth.type "local") (not .Values.jenkins.admin.existingSecret) }}
+
+With Argo CD or another tool that only renders the chart, set jenkins.admin.existingSecret: a generated password
+would change on every sync.
+{{- end }}

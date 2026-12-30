@@ -1,0 +1,30 @@
+apiVersion: v2
+name: valkey
+description: Valkey, the open-source Redis - cache, queues and fast data in memory, with automatic failover. For OpenShift and any Kubernetes.
+type: application
+version: 0.1.0
+appVersion: "9.2.2"
+kubeVersion: ">=1.29.0-0"
+home: https://github.com/hygorhernane/ocp-charts/tree/main/charts/valkey
+icon: https://raw.githubusercontent.com/hygorhernane/ocp-charts/main/charts/valkey/icon.svg
+sources:
+  - https://github.com/hygorhernane/ocp-charts/tree/main/charts/valkey
+  - https://github.com/hygorhernane/ocp-images/tree/main/apps/valkey
+  - https://github.com/valkey-io/valkey
+maintainers:
+  - name: Hygor Hernane
+    url: https://github.com/hygorhernane
+keywords: [valkey, redis, cache, sentinel, database, openshift]
+dependencies:
+  - name: common
+    version: 0.1.x
+    repository: file://../common
+annotations:
+  charts.openshift.io/name: Valkey
+  charts.openshift.io/provider: Hygor Hernane
+  charts.openshift.io/supportURL: https://github.com/hygorhernane/ocp-charts/issues
+  artifacthub.io/license: Apache-2.0
+  artifacthub.io/containsSecurityUpdates: "false"
+  artifacthub.io/changes: |
+    - kind: added
+      description: First version

@@ -1,0 +1,31 @@
+{{- $full := include "common.names.fullname" . -}}
+Airflow is being installed in namespace {{ .Release.Namespace }}. The first start takes about two minutes: a Job prepares
+the database, and the other pods wait for it.
+
+Address:  {{ include "airflow.url" . }}
+{{- if eq .Values.auth.type "local" }}
+User:     {{ .Values.airflow.admin.username }}
+Password: kubectl -n {{ .Release.Namespace }} get secret {{ include "airflow.adminSecret" . }} -o jsonpath='{.data.admin-password}' | base64 -d
+{{- else }}
+Sign-in:  {{ .Values.auth.oidc.issuer }}; its redirect address must be {{ include "airflow.url" . }}/auth/oauth-authorized/oidc
+{{- end }}
+
+Check:    helm test {{ .Release.Name }} -n {{ .Release.Namespace }}
+{{- if .Values.demo.enabled }}
+
+Demo: the workflow shop_report runs every ten minutes. Open it, look at the graph, and read the log of its last task,
+"report". Not for production.
+{{- else if not (or .Values.dags.git.enabled .Values.dags.existingClaim) }}
+
+There are no workflows yet: set dags.git.*, dags.existingClaim, or use an image of your own with files in /opt/airflow/dags.
+{{- end }}
+{{- if not .Values.airflow.existingSecret }}
+
+Keep a copy of the key "fernet-key" in the Secret {{ $full }}: without it, stored passwords cannot be read after a restore.
+With Argo CD or another tool that only renders the chart, set airflow.existingSecret and airflow.admin.existingSecret:
+generated values would change on every sync.
+{{- end }}
+{{- if eq .Values.database.mode "bundled" }}
+
+The database is one pod without copies: fine for a start; for production use database.mode=external.
+{{- end }}

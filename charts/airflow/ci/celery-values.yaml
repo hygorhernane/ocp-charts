@@ -1,0 +1,17 @@
+# Tested profile: workers, workflows from Git, two of every part, monitoring.
+size: small
+executor: celery
+exposure:
+  host: airflow.example.com
+dags:
+  git:
+    enabled: true
+    url: https://git.example.com/data/dags.git
+    subdir: dags
+ha:
+  enabled: true
+cleanup:
+  enabled: true
+monitoring:
+  exporter:
+    enabled: true

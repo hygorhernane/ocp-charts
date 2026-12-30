@@ -1,0 +1,32 @@
+{{- if .Values.demo.enabled }}
+{{- $full := include "common.names.fullname" . }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $full }}-demo-{{ printf "%s%s" (.Files.Get "files/scripts/demo.py") (toJson .Values.image) | sha256sum | trunc 8 }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "demo") | nindent 4 }}
+spec:
+  backoffLimit: 3
+  template:
+    metadata:
+      labels: {{- include "common.labels.selector" (dict "context" $ "component" "demo") | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      {{- include "mlf.pod" . | nindent 6 }}
+      containers:
+        - name: demo      # an ordinary program: it only knows MLflow's address and an account
+          {{- include "mlf.container" (dict "context" $ "run" "demo") | nindent 10 }}
+          env:
+            - {name: MLFLOW_TRACKING_URI, value: "http://{{ $full }}:5000"}
+            - {name: MLFLOW_TRACKING_USERNAME, value: {{ .Values.auth.adminUser | quote }}}
+            - {name: MLFLOW_TRACKING_PASSWORD, valueFrom: {secretKeyRef: {name: {{ include "mlf.secret" . }}, key: admin-password}}}
+            - {name: GIT_PYTHON_REFRESH, value: quiet}
+            - {name: MLFLOW_DISABLE_AGENT_HINT, value: "true"}
+          resources: {requests: {cpu: 200m, memory: 512Mi}, limits: {memory: 1536Mi}}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+            - {name: config, mountPath: /config, readOnly: true}
+      volumes:
+        - {name: tmp, emptyDir: {}}
+        - {name: config, configMap: {name: {{ $full }}}}
+{{- end }}

@@ -1,0 +1,138 @@
+## Option names follow CONVENTIONS.md at the repository root.
+
+global:
+  imageRegistry: ""
+  imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+commonLabels: {}
+
+image:
+  registry: quay.io
+  repository: hygorhernane/nats
+  tag: "2.15.4-3"
+  digest: ""                     # pin in production; wins over tag
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+client:                          # the nats command, for the prepared streams, the demo and helm test
+  image:
+    registry: quay.io
+    repository: hygorhernane/nats-cli
+    tag: "0.5.2-2"
+    digest: ""
+    pullPolicy: IfNotPresent
+
+size: small                      # small, medium or large: memory and processors; explicit resources win
+resources: {}
+
+demo:
+  enabled: false                 # example messages of a small shop; as secure as without it
+
+ha:
+  enabled: false                 # several servers that keep copies of the streams. Decide this before you store data, see the README
+  replicas: 3                    # 3 or 5: more than half of them must be running
+
+nats:
+  ## Secret with the passwords: a key <user>-password for every user below, sys-password, and jetstream-key with
+  ## jetstream.encryption. Empty: generated and kept.
+  existingSecret: ""
+  ## Accounts are separate worlds: messages of one are never seen in another. Users belong to one account.
+  accounts:
+    - name: APP
+      users:
+        - name: app
+      # - name: reports
+      #   permissions: {publish: {deny: ">"}, subscribe: {allow: ["orders.>", "_INBOX.>"]}}
+      # limits: {max_streams: 20, max_file: 10737418240}     # what this account may store
+  jetstream:
+    enabled: true                # stored messages, key-value buckets and objects
+    maxStorage: ""               # empty: 90% of the volume
+    maxMemory: ""                # for streams that live in memory; empty: a quarter of the memory limit
+    encryption: false            # encrypts what is stored on the volume. Decide this before you store data
+    ## How often data is forced from memory to the disk. "always" keeps every confirmed message even when a whole node
+    ## loses power, and is much slower. A pod that is stopped or killed loses nothing either way.
+    syncInterval: 2m
+  ## Streams that are made at the installation and kept as written here. options: any option of "nats stream add".
+  streams: []
+  # - name: ORDERS
+  #   user: app                  # in the account of this user
+  #   subjects: [orders.>]
+  #   options: {max-age: 30d, max-bytes: 5GB, retention: limits}
+  websocket:
+    enabled: false               # for browsers, and for programs outside the cluster through exposure.host
+    allowedOrigins: []           # web pages that may connect, for example [https://shop.example.com]; empty: all
+  config: {}                     # any other setting of the server by its name, for example {max_payload: 4194304}
+
+tls:
+  enabled: false                 # encrypts the connections of clients. Between the servers it is always on
+  ## Secret with tls.crt, tls.key and ca.crt (cert-manager makes one, for server and client use). Empty: the chart makes its own.
+  existingSecret: ""
+  extraHosts: []                 # further names for the chart's own certificate
+  verifyClients: false           # clients must show a certificate of the same authority, besides the password
+
+persistence:
+  data:
+    enabled: true                # false: streams are gone after a restart (not with ha.enabled)
+    storageClass: ""
+    accessMode: ReadWriteOnce
+    size: 10Gi
+
+service:
+  type: ClusterIP                # LoadBalancer or NodePort to reach it from outside the cluster; then also set tls.enabled
+  port: 4222
+  annotations: {}
+
+exposure:                        # only used with nats.websocket.enabled
+  type: auto                     # route on OpenShift, ingress elsewhere; or none
+  host: ""
+  annotations: {}
+  tls:
+    enabled: true
+    termination: edge
+  ingress:
+    className: ""
+    tlsSecretName: ""
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+## restricted-v2 compatible; leave the IDs empty on OpenShift. Plain Kubernetes: fsGroup: 1001.
+podSecurityContext: {}
+containerSecurityContext:
+  readOnlyRootFilesystem: true
+
+networkPolicy:
+  enabled: true
+  ## Who may connect. Empty: every pod of the same namespace. Entries as in a NetworkPolicy, for example
+  ## [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: shop}}}]
+  from: []
+
+monitoring:
+  exporter:
+    enabled: false               # Prometheus metrics on port 7777
+    image:
+      registry: quay.io
+      repository: hygorhernane/nats-exporter
+      tag: "0.20.3-1"
+      digest: ""
+      pullPolicy: IfNotPresent
+    resources:
+      requests: {cpu: 10m, memory: 32Mi}
+      limits: {memory: 128Mi}
+  serviceMonitor:
+    enabled: false               # needs exporter.enabled and the Prometheus Operator
+    interval: 30s
+  rules:
+    enabled: false               # alerts: server down, storage almost full, clients too slow, no leader
+  dashboards:
+    enabled: false               # a Grafana dashboard in a ConfigMap, found by its label
+    labels: {grafana_dashboard: "1"}
+
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

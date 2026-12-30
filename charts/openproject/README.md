@@ -14,7 +14,7 @@ with no extra permissions: any user ID, no capabilities, read-only root filesyst
 ## Install
 
 ```sh
-helm install my-projects oci://quay.io/hygorhernane/charts/openproject --version 0.1.0 \
+helm install my-projects openproject --repo https://hygorhernane.github.io/ocp-charts --version 0.1.0 \
   --set exposure.host=projects.apps.example.com --set openproject.admin.email=me@example.com \
   --set openproject.language=pt-BR
 kubectl get secret my-projects-openproject -o jsonpath='{.data.admin-password}' | base64 -d   # password of the user admin

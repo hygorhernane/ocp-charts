@@ -1,0 +1,53 @@
+{{- $full := include "common.names.fullname" . -}}
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ $full }}-test
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "test") | nindent 4 }}
+  annotations:
+    helm.sh/hook: test
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  restartPolicy: Never
+  serviceAccountName: {{ include "common.names.serviceAccount" . }}
+  automountServiceAccountToken: false
+  enableServiceLinks: false
+  {{- include "common.images.pullSecrets" . | nindent 2 }}
+  {{- include "common.security.pod" . | nindent 2 }}
+  {{- if and .Values.masking.enabled .Values.masking.fields }}
+  initContainers:
+    - name: masking
+      image: {{ include "common.images.image" (dict "image" .Values.image "context" $) }}
+      imagePullPolicy: {{ .Values.image.pullPolicy }}
+      {{- include "common.security.container" . | nindent 6 }}
+      args: [--threads, "1", test,      # without it, one worker for every processor of the node
+              /etc/vector/vector.json, /test/rules.json]
+      env: [{name: VECTOR_LOG, value: error}]
+      resources: {requests: {cpu: 20m, memory: 64Mi}, limits: {memory: 256Mi}}
+      volumeMounts:
+        {{- include "vec.mounts" . | nindent 8 }}
+        - {name: test, mountPath: /test, readOnly: true}
+        - {name: tmp, mountPath: /tmp}
+        - {name: tmp, mountPath: /var/lib/vector}
+  {{- end }}
+  containers:
+    - name: test
+      image: {{ include "common.images.image" (dict "image" .Values.test.image "context" $) }}
+      imagePullPolicy: {{ .Values.test.image.pullPolicy }}
+      {{- include "common.security.container" . | nindent 6 }}
+      command: [python3, /test/test.py]
+      env:
+        - {name: SERVICE, value: {{ $full }}.{{ .Release.Namespace }}.svc}
+        - {name: PODS, value: "{{ range $i := until (int (include "vec.replicas" .)) }}{{ $full }}-{{ $i }}.{{ include "vec.headless" $ }}.{{ $.Release.Namespace }}.svc {{ end }}"}
+        - {name: PORTS, value: {{ include "vec.ports" . | quote }}}
+        - {name: HTTP_USER, value: {{ .Values.inputs.http.user | quote }}}
+        - {name: TLS, value: {{ .Values.tls.enabled | quote }}}
+        - {name: TLS_VERIFY, value: {{ .Values.tls.verifyClients | quote }}}
+      resources: {requests: {cpu: 20m, memory: 32Mi}, limits: {memory: 128Mi}}
+      volumeMounts:
+        {{- include "vec.mounts" . | nindent 8 }}
+        - {name: test, mountPath: /test, readOnly: true}
+  volumes:
+    {{- include "vec.volumes" . | nindent 4 }}
+    - {name: test, configMap: {name: {{ $full }}-test}}
+    - {name: tmp, emptyDir: {}}

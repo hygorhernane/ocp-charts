@@ -1,0 +1,30 @@
+apiVersion: v2
+name: mlflow
+description: "MLflow with PostgreSQL: experiments, models and AI traces, never open, with accounts or company sign-in, files on a volume or in a bucket, optional metrics and a demo. For OpenShift and any Kubernetes."
+type: application
+version: 0.1.0
+appVersion: "3.19.0"
+kubeVersion: ">=1.29.0-0"
+home: https://github.com/hygorhernane/ocp-charts/tree/main/charts/mlflow
+icon: https://raw.githubusercontent.com/hygorhernane/ocp-charts/main/charts/mlflow/icon.svg
+sources:
+  - https://github.com/hygorhernane/ocp-charts/tree/main/charts/mlflow
+  - https://github.com/hygorhernane/ocp-images/tree/main/apps/mlflow
+  - https://github.com/mlflow/mlflow
+maintainers:
+  - name: Hygor Hernane
+    url: https://github.com/hygorhernane
+keywords: [mlflow, machine-learning, ai, experiments, models, tracing, openshift]
+dependencies:
+  - name: common
+    version: 0.1.x
+    repository: file://../common
+annotations:
+  charts.openshift.io/name: MLflow
+  charts.openshift.io/provider: Hygor Hernane
+  charts.openshift.io/supportURL: https://github.com/hygorhernane/ocp-charts/issues
+  artifacthub.io/license: Apache-2.0
+  artifacthub.io/containsSecurityUpdates: "false"
+  artifacthub.io/changes: |
+    - kind: added
+      description: First version

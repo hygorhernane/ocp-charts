@@ -1,0 +1,50 @@
+{{- $full := include "common.names.fullname" . -}}
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ $full }}-test
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "test") | nindent 4 }}
+  annotations:
+    helm.sh/hook: test
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  restartPolicy: Never
+  serviceAccountName: {{ include "common.names.serviceAccount" . }}
+  automountServiceAccountToken: false
+  enableServiceLinks: false
+  {{- include "common.images.pullSecrets" . | nindent 2 }}
+  {{- include "common.security.pod" . | nindent 2 }}
+  containers:
+    - name: test
+      image: {{ include "common.images.image" (dict "image" .Values.agents.image "context" $) }}
+      imagePullPolicy: {{ .Values.agents.image.pullPolicy }}
+      {{- include "common.security.container" . | nindent 6 }}
+      command: [bash, /scripts/test.sh]
+      env:
+        - {name: SERVICE, value: {{ $full }}}
+        - {name: PORT, value: {{ .Values.service.port | quote }}}
+        - {name: ADMIN, value: {{ .Values.jenkins.admin.username | quote }}}
+        - {name: AGENTS, value: {{ .Values.agents.enabled | quote }}}
+        - {name: METRICS, value: {{ .Values.monitoring.metrics.enabled | quote }}}
+      resources:
+        requests: {cpu: 20m, memory: 32Mi}
+        limits: {memory: 128Mi}
+      volumeMounts:
+        - {name: scripts, mountPath: /scripts, readOnly: true}
+        - {name: secrets, mountPath: /secrets, readOnly: true}
+        - {name: tmp, mountPath: /tmp}
+  volumes:
+    - {name: scripts, configMap: {name: {{ $full }}-test}}
+    - {name: tmp, emptyDir: {}}
+    - name: secrets
+      projected:
+        sources:
+          {{- if eq .Values.auth.type "local" }}
+          - secret: {name: {{ include "jenkins.adminSecret" . }}, items: [{key: admin-password, path: admin-password}]}
+          {{- end }}
+          {{- if .Values.monitoring.metrics.enabled }}
+          - secret: {name: {{ $full }}, items: [{key: metrics-password, path: metrics-password}]}
+          {{- end }}
+          {{- if and (ne .Values.auth.type "local") (not .Values.monitoring.metrics.enabled) }}
+          - configMap: {name: {{ $full }}-test}
+          {{- end }}

@@ -1,0 +1,34 @@
+{{- $full := include "common.names.fullname" . -}}{{- $ns := .Release.Namespace -}}{{- $sch := include "qd.scheme" . -}}
+Qdrant {{ .Chart.AppVersion }} is being installed in namespace {{ $ns }}{{ if .Values.ha.enabled }}, {{ include "qd.replicas" . }} servers{{ end }}.
+
+Address:   {{ $sch }}://{{ $full }}.{{ $ns }}.svc:6333 (REST), port 6334 (gRPC)
+{{- if ne (include "common.exposure.type" .) "none" }}
+Web page:  https://{{ .Values.exposure.host }}/dashboard
+{{- else }}
+Web page:  kubectl -n {{ $ns }} port-forward svc/{{ $full }} 6333    then {{ $sch }}://localhost:6333/dashboard
+{{- end }}
+Key:       kubectl -n {{ $ns }} get secret {{ include "qd.secret" . }} -o jsonpath='{.data.api-key}' | base64 -d
+           read-only-api-key in the same Secret may only read
+{{- if .Values.tls.enabled }}
+Encrypted: programs need the certificate ca.crt from the Secret {{ include "qd.tlsSecret" . }}
+{{- end }}
+
+Check:     helm test {{ .Release.Name }} -n {{ $ns }}
+{{- if .Values.demo.enabled }}
+
+Demo: the collection demo_coffees, twelve coffees with their taste as numbers. The README shows what to ask.
+{{- end }}
+{{- if and .Values.ha.enabled }}
+
+New collections get {{ .Values.ha.copies }} copies unless their maker asks for another number. Collections from the time with one server keep one:
+the README shows how to add copies.
+{{- end }}
+{{- if and .Values.networkPolicy.enabled (not .Values.networkPolicy.from) }}
+
+Only pods of this namespace may connect. For others, set networkPolicy.from.
+{{- end }}
+{{- if not .Values.qdrant.existingSecret }}
+
+With Argo CD or another tool that only renders the chart, set qdrant.existingSecret and tls.existingSecret: generated values would
+change on every sync, and the servers would no longer trust each other.
+{{- end }}

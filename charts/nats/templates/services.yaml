@@ -1,0 +1,41 @@
+{{- $full := include "common.names.fullname" . -}}
+{{- $sel := include "common.labels.selector" (dict "context" $ "component" "server") -}}
+{{- $lab := include "common.labels.standard" (dict "context" $ "component" "server") -}}
+# The address for the apps: leads to any server, and every server knows all messages.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}
+  labels: {{- $lab | nindent 4 }}
+  {{- with .Values.service.annotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ .Values.service.type }}
+  ports:
+    - {name: nats, port: {{ .Values.service.port }}, targetPort: nats, protocol: TCP}
+    {{- if .Values.nats.websocket.enabled }}
+    - {name: websocket, port: 8080, targetPort: websocket, protocol: TCP}
+    {{- end }}
+  selector: {{- $sel | nindent 4 }}
+---
+# Gives every pod a fixed name; also for pods that are not ready, because they must find each other to become ready.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "nats.headless" . }}
+  labels:
+    {{- $lab | nindent 4 }}
+    nats-service: pods
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  ports:
+    - {name: nats, port: 4222, targetPort: nats}
+    {{- if .Values.ha.enabled }}
+    - {name: cluster, port: 6222, targetPort: cluster}
+    {{- end }}
+    {{- if .Values.monitoring.exporter.enabled }}
+    - {name: metrics, port: 7777, targetPort: metrics}
+    {{- end }}
+  selector: {{- $sel | nindent 4 }}

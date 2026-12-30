@@ -1,0 +1,31 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "common.names.fullname" . }}-cron
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "cron") | nindent 4 }}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "cron") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "wordpress.podLabels" (dict "context" $ "component" "cron") | nindent 8 }}
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmaps.yaml") . | sha256sum }}
+    spec:
+      {{- include "wordpress.pod" (dict "context" $) | nindent 6 }}
+      terminationGracePeriodSeconds: 120      # a running task may finish
+      initContainers:
+        {{- include "wordpress.initCa" . | nindent 8 }}
+        {{- include "wordpress.initWait" . | nindent 8 }}
+      containers:
+        - name: cron
+          {{- include "wordpress.container" . | nindent 10 }}
+          command: [/usr/bin/php, /scripts/cron.php]
+          env: {{- include "wordpress.env" . | nindent 12 }}
+          startupProbe: {exec: {command: [php, -n, -r, "exit(is_file('/tmp/alive') ? 0 : 1);"]}, periodSeconds: 5, failureThreshold: 60}
+          livenessProbe: {exec: {command: [php, -n, -r, "exit(time() - (int) @filemtime('/tmp/alive') > 7200 ? 1 : 0);"]}, periodSeconds: 60, timeoutSeconds: 10}      # no task run ended well for two hours
+          resources: {requests: {cpu: 25m, memory: 64Mi}, limits: {memory: 1Gi}}
+          volumeMounts: {{- include "wordpress.mounts" . | nindent 12 }}
+      volumes: {{- include "wordpress.volumes" (dict "context" $) | nindent 8 }}

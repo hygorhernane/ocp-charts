@@ -1,0 +1,24 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ include "common.names.fullname" . }}-test
+  labels: {{- include "wordpress.podLabels" (dict "context" $ "component" "test") | nindent 4 }}
+  annotations:
+    helm.sh/hook: test
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  restartPolicy: Never
+  {{- include "wordpress.pod" (dict "context" $) | nindent 2 }}
+  {{- with include "wordpress.initCa" . }}
+  initContainers: {{- . | nindent 4 }}
+  {{- end }}
+  containers:
+    - name: test
+      {{- include "wordpress.container" . | nindent 6 }}
+      command: [/usr/bin/php, /scripts/test.php]
+      env:
+        {{- include "wordpress.env" . | nindent 8 }}
+        - {name: SERVICE_URL, value: "http://{{ include "common.names.fullname" . }}:8080"}
+      resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 512Mi}}
+      volumeMounts: {{- include "wordpress.mounts" . | nindent 8 }}
+  volumes: {{- include "wordpress.volumes" (dict "context" $ "admin" true) | nindent 4 }}

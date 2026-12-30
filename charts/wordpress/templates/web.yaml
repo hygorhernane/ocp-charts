@@ -1,0 +1,149 @@
+{{- $v := .Values -}}{{- $full := include "common.names.fullname" . -}}
+{{- $p := get (dict "small" (list "100m" "256Mi" "1Gi") "medium" (list "500m" "1Gi" "2Gi") "large" (list "2" "2Gi" "4Gi")) $v.size -}}
+{{- $probe := list "php" "-n" "-r" "exit(@fsockopen('127.0.0.1', 9000, $n, $e, 3) ? 0 : 1);" | toJson -}}
+{{- $image := eq (include "wordpress.codeVolume" .) "image" -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "web") | nindent 4 }}
+spec:
+  {{- if not $v.autoscaling.enabled }}
+  replicas: {{ ternary (int $v.ha.replicas) 1 $v.ha.enabled }}
+  {{- end }}
+  strategy: {type: RollingUpdate, rollingUpdate: {maxUnavailable: 0, maxSurge: 1}}
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "web") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "wordpress.podLabels" (dict "context" $ "component" "web") | nindent 8 }}
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmaps.yaml") . | sha256sum }}
+        {{- with $v.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- include "wordpress.pod" (dict "context" $) | nindent 6 }}
+      {{- if include "wordpress.many" . }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "web") | nindent 14 }}
+      {{- end }}
+      terminationGracePeriodSeconds: 60
+      initContainers:
+        {{- include "wordpress.initCa" . | nindent 8 }}
+        {{- if not $image }}
+        - name: copy-code
+          {{- include "wordpress.container" . | nindent 10 }}
+          command: [/usr/bin/php, -n, /scripts/copy.php]
+          volumeMounts: [{name: code, mountPath: /code}, {name: scripts, mountPath: /scripts, readOnly: true}]
+          resources: {requests: {cpu: 50m, memory: 32Mi}, limits: {memory: 256Mi}}
+        {{- end }}
+        {{- include "wordpress.initWait" . | nindent 8 }}
+      containers:
+        - name: wordpress
+          {{- include "wordpress.container" . | nindent 10 }}
+          env: {{- include "wordpress.env" . | nindent 12 }}
+          startupProbe: {exec: {command: {{ $probe }}}, periodSeconds: 2, timeoutSeconds: 5, failureThreshold: 30}
+          readinessProbe: {exec: {command: {{ $probe }}}, periodSeconds: 10, timeoutSeconds: 5}
+          livenessProbe: {exec: {command: {{ $probe }}}, periodSeconds: 30, timeoutSeconds: 10, failureThreshold: 4}
+          lifecycle: {preStop: {sleep: {seconds: 10}}}      # requests on their way still arrive
+          resources:
+            {{- if $v.resources }}
+            {{- toYaml $v.resources | nindent 12 }}
+            {{- else }}
+            requests: {cpu: {{ index $p 0 | quote }}, memory: {{ index $p 1 }}}
+            limits: {memory: {{ index $p 2 }}}
+            {{- end }}
+          volumeMounts:
+            {{- include "wordpress.mounts" . | nindent 12 }}
+            - {name: web, mountPath: /etc/php-fpm.d/zzzz-chart.conf, subPath: php-fpm-pool, readOnly: true}
+        - name: nginx
+          image: {{ include "common.images.image" (dict "image" $v.nginx.image "context" $) }}
+          imagePullPolicy: {{ $v.nginx.image.pullPolicy }}
+          {{- include "common.security.container" . | nindent 10 }}
+          ports: [{name: http, containerPort: 8080}]
+          readinessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 5}
+          livenessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 20}
+          lifecycle: {preStop: {sleep: {seconds: 8}}}
+          resources: {requests: {cpu: 20m, memory: 32Mi}, limits: {memory: 256Mi}}
+          volumeMounts:
+            - {name: web, mountPath: /etc/nginx/conf.d, readOnly: true}
+            - {name: code, mountPath: /app, readOnly: true}
+            # Only the files for visitors: the keys of WordPress are next to them.
+            - {name: data, mountPath: /var/wordpress/wp-content, subPath: wp-content, readOnly: true}
+            - {name: tmp-nginx, mountPath: /tmp}
+        {{- if $v.monitoring.exporter.enabled }}
+        - name: metrics
+          image: {{ include "common.images.image" (dict "image" $v.monitoring.exporter.image "context" $) }}
+          imagePullPolicy: {{ $v.monitoring.exporter.image.pullPolicy }}
+          {{- include "common.security.container" . | nindent 10 }}
+          args: ["--nginx.scrape-uri=http://127.0.0.1:8081/stub_status", "--web.listen-address=:9113"]
+          ports: [{name: metrics, containerPort: 9113}]
+          resources: {requests: {cpu: 5m, memory: 16Mi}, limits: {memory: 64Mi}}
+        {{- end }}
+      volumes:
+        {{- include "wordpress.volumes" (dict "context" $) | nindent 8 }}
+        - {name: tmp-nginx, emptyDir: {}}
+        - name: web
+          configMap: {name: {{ $full }}-web}
+        {{- if $image }}
+        - {name: code, image: {reference: {{ include "common.images.image" (dict "image" $v.image "context" $) }}, pullPolicy: {{ $v.image.pullPolicy }}}}
+        {{- else }}
+        - {name: code, emptyDir: {}}
+        {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "web") | nindent 4 }}
+spec:
+  ports: [{name: http, port: 8080, targetPort: http, protocol: TCP}]
+  selector: {{- include "common.labels.selector" (dict "context" $ "component" "web") | nindent 4 }}
+{{- if not $v.persistence.data.existingClaim }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $full }}-data
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "web") | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: [{{ $v.persistence.data.accessMode }}]
+  {{- with $v.persistence.data.storageClass }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources: {requests: {storage: {{ $v.persistence.data.size }}}}
+{{- end }}
+{{- if include "wordpress.many" . }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "web") | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "web") | nindent 6 }}
+{{- end }}
+{{- if $v.autoscaling.enabled }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "web") | nindent 4 }}
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: {{ $full }}}
+  minReplicas: {{ $v.autoscaling.minReplicas }}
+  maxReplicas: {{ $v.autoscaling.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource: {name: cpu, target: {type: Utilization, averageUtilization: {{ $v.autoscaling.targetCPUUtilizationPercentage }}}}
+{{- end }}

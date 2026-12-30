@@ -1,0 +1,66 @@
+{{- $full := include "common.names.fullname" . -}}
+{{- if .Values.serviceAccount.create }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "common.names.serviceAccount" . }}
+  labels: {{- include "common.labels.standard" (dict "context" $) | nindent 4 }}
+  {{- with .Values.serviceAccount.annotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+automountServiceAccountToken: false
+{{- end }}
+{{- if .Values.agents.enabled }}
+{{- $ns := include "jenkins.agentNamespace" . }}
+{{- if not .Values.agents.serviceAccountName }}
+---
+# Builds run with this account. It may do nothing in the cluster.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "jenkins.agentAccount" . }}
+  namespace: {{ $ns }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "agent") | nindent 4 }}
+automountServiceAccountToken: false
+{{- end }}
+---
+# What Jenkins itself may do: start and stop the pods of its builds, and read their output.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $full }}-agents
+  namespace: {{ $ns }}
+  labels: {{- include "common.labels.standard" (dict "context" $) | nindent 4 }}
+rules:
+  - {apiGroups: [""], resources: [pods], verbs: [get, list, watch, create, delete, patch, update]}
+  - {apiGroups: [""], resources: [pods/exec], verbs: [get, create]}
+  - {apiGroups: [""], resources: [pods/log], verbs: [get, list, watch]}
+  - {apiGroups: [""], resources: [events], verbs: [get, list, watch]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $full }}-agents
+  namespace: {{ $ns }}
+  labels: {{- include "common.labels.standard" (dict "context" $) | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $full }}-agents}
+subjects: [{kind: ServiceAccount, name: {{ include "common.names.serviceAccount" . }}, namespace: {{ .Release.Namespace }}}]
+{{- end }}
+{{- if .Values.jenkins.credentialsFromSecrets }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $full }}-credentials
+  labels: {{- include "common.labels.standard" (dict "context" $) | nindent 4 }}
+rules:
+  - {apiGroups: [""], resources: [secrets], verbs: [get, list, watch]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $full }}-credentials
+  labels: {{- include "common.labels.standard" (dict "context" $) | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $full }}-credentials}
+subjects: [{kind: ServiceAccount, name: {{ include "common.names.serviceAccount" . }}, namespace: {{ .Release.Namespace }}}]
+{{- end }}

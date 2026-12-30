@@ -1,0 +1,35 @@
+{{- $full := include "common.names.fullname" . -}}
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ $full }}-test
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "test") | nindent 4 }}
+  annotations:
+    helm.sh/hook: test
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  restartPolicy: Never
+  {{- include "airflow.pod" (dict "context" $ "account" (include "common.names.serviceAccount" .) "token" false) | nindent 2 }}
+  containers:
+    - name: test
+      {{- include "airflow.container" . | nindent 6 }}
+      command: [/opt/airflow-venv/bin/python, -I, /scripts/test.py]
+      env:
+        - {name: SERVICE, value: {{ $full }}}
+        - {name: PORT, value: {{ .Values.service.port | quote }}}
+        - {name: ADMIN_USER, value: {{ .Values.airflow.admin.username | quote }}}
+        - {name: DEMO, value: {{ .Values.demo.enabled | quote }}}
+        - {name: TRIGGERER, value: {{ .Values.triggerer.enabled | quote }}}
+      resources:
+        requests: {cpu: 20m, memory: 32Mi}
+        limits: {memory: 128Mi}
+      volumeMounts:
+        - {name: scripts, mountPath: /scripts, readOnly: true}
+        {{- if eq .Values.auth.type "local" }}
+        - {name: secrets, mountPath: /secrets, readOnly: true}
+        {{- end }}
+  volumes:
+    - {name: scripts, configMap: {name: {{ $full }}-scripts}}
+    {{- if eq .Values.auth.type "local" }}
+    - {name: secrets, secret: {secretName: {{ include "airflow.adminSecret" . }}, items: [{key: admin-password, path: admin-password}]}}
+    {{- end }}

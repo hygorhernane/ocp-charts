@@ -1,0 +1,23 @@
+{{- $full := include "common.names.fullname" . -}}{{- $ns := .Release.Namespace -}}
+{{- if include "renovate.runs" . }}
+Renovate looks through {{ if .Values.renovate.autodiscover }}every project in which its account may write{{ else }}{{ len .Values.renovate.repositories }} project(s){{ end }} on {{ .Values.renovate.platform }}, on the schedule "{{ .Values.schedule }}" ({{ .Values.timezone }}){{ if .Values.suspend }}, but it is paused (suspend=true){{ end }}.
+
+Check the token:   helm test {{ .Release.Name }} -n {{ $ns }}
+Run it now:        kubectl -n {{ $ns }} create job --from=cronjob/{{ $full }} {{ $full }}-now
+See what it did:   kubectl -n {{ $ns }} logs job/{{ $full }}-now --tail=1
+{{- if .Values.renovate.onboarding }}
+
+The first merge request in each project only proposes the settings. New versions follow once that one is merged.
+{{- end }}
+{{- with .Values.renovate.dryRun }}
+
+Dry run ({{ . }}): it only writes to its log and opens nothing.
+{{- end }}
+{{- else }}
+No token is set (renovate.existingSecret), so nothing runs on a schedule yet.
+{{- end }}
+{{- if .Values.demo.enabled }}
+
+Demo: what Renovate finds in a small example project, after about a minute:
+  kubectl -n {{ $ns }} logs -f -l app.kubernetes.io/instance={{ .Release.Name }},app.kubernetes.io/component=demo
+{{- end }}

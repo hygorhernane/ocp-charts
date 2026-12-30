@@ -1,0 +1,32 @@
+# Tested profile: clusters of Strimzi with encryption and users of their own, company sign-in with roles, monitoring.
+exposure:
+  host: kafka-ui.example.com
+kafka:
+  clusters:
+    - name: production
+      bootstrapServers: events-kafka-bootstrap:9093
+      tls: {enabled: true, caSecret: events-cluster-ca-cert}
+      auth: {type: scram-sha-512, existingSecret: kafka-ui}
+      masking:
+        - {type: REPLACE, fields: [card], replacement: "hidden", topicValuesPattern: ".*payments"}
+    - name: certificates
+      bootstrapServers: events-kafka-bootstrap:9094
+      readOnly: false
+      tls: {enabled: true, caSecret: events-cluster-ca-cert}
+      auth: {type: tls, existingSecret: kafka-ui-tls}
+auth:
+  type: oidc
+  oidc:
+    issuer: https://sso.example.com
+    existingSecret: kafka-ui-oidc
+    adminGroups: [platform]
+    readGroups: [developers]
+trustedCA:
+  openshift: true
+monitoring:
+  serviceMonitor:
+    enabled: true
+  rules:
+    enabled: true
+  dashboards:
+    enabled: true

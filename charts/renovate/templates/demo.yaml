@@ -1,0 +1,30 @@
+{{- if .Values.demo.enabled }}
+{{- $full := include "common.names.fullname" . -}}{{- $f := "" }}{{ range $p, $b := .Files.Glob "files/{demo,scripts}/*" }}{{ $f = printf "%s%s" $f ($b | toString) }}{{ end }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $full }}-demo-{{ printf "%s%s" $f (toJson .Values.image) | sha256sum | trunc 8 }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "demo") | nindent 4 }}
+spec:
+  backoffLimit: 2
+  activeDeadlineSeconds: 900
+  template:
+    metadata:
+      labels: {{- include "common.labels.standard" (dict "context" $ "component" "demo") | nindent 8 }}
+    spec:
+      {{- include "renovate.pod" . | nindent 6 }}
+      containers:
+        - name: demo
+          {{- include "renovate.container" . | nindent 10 }}
+          command: [node, /scripts/demo.cjs]
+          {{- with .Values.renovate.envFrom }}
+          envFrom: {{- toYaml . | nindent 12 }}
+          {{- end }}
+          resources: {requests: {cpu: 250m, memory: 512Mi}, limits: {memory: 2Gi}}
+          volumeMounts:
+            {{- include "renovate.mounts" . | nindent 12 }}
+            - {name: demo, mountPath: /demo, readOnly: true}
+      volumes:
+        {{- include "renovate.volumes" . | nindent 8 }}
+        - {name: demo, configMap: {name: {{ $full }}-demo}}
+{{- end }}

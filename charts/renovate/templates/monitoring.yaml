@@ -1,0 +1,35 @@
+{{- $full := include "common.names.fullname" . -}}{{- $m := .Values.monitoring -}}
+{{- $sel := printf "namespace=%q,cronjob=%q" .Release.Namespace $full -}}
+{{- if and $m.rules.enabled (include "renovate.runs" .) }}
+{{- $s := mul $m.rules.hoursWithoutSuccess 3600 }}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "run") | nindent 4 }}
+spec:
+  groups:
+    - name: {{ $full }}
+      rules:
+        - alert: RenovateRunFailed
+          expr: {{ printf "max by (namespace, job_name) (kube_job_status_failed{namespace=%q,job_name=~%q}) > 0 and on (namespace, job_name) (time() - kube_job_status_start_time < 7200)" .Release.Namespace (printf "%s-[0-9]+" $full) | quote }}
+          labels: {severity: warning}
+          annotations: {summary: {{ printf "Renovate %s: the run {{ $labels.job_name }} failed; the last line of its log says why" $full | quote }}}
+        - alert: RenovateNoGoodRun
+          expr: {{ printf "(time() - kube_cronjob_status_last_successful_time{%s} > %d) or ((time() - kube_cronjob_status_last_schedule_time{%s} >= 0) unless on (namespace, cronjob) kube_cronjob_status_last_successful_time{%s})" $sel (int $s) $sel $sel | quote }}
+          for: 1h
+          labels: {severity: warning}
+          annotations: {summary: {{ printf "Renovate %s: no good run in %v hours, so new versions are not proposed" $full $m.rules.hoursWithoutSuccess | quote }}}
+{{- end }}
+{{- if $m.dashboards.enabled }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-dashboard
+  labels:
+    {{- include "common.labels.standard" (dict "context" $ "component" "run") | nindent 4 }}
+    {{- toYaml $m.dashboards.labels | nindent 4 }}
+data:
+  {{ $full }}.json: {{ .Files.Get "files/dashboard.json" | toJson }}
+{{- end }}

@@ -1,0 +1,80 @@
+{{- include "mlf.validate" . -}}
+{{- $full := include "common.names.fullname" . -}}{{- $v := .Values -}}{{- $sec := $v.mlflow.existingSecret -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $) | nindent 4 }}
+data:
+  auth.ini: |
+    [mlflow]
+    default_permission = {{ $v.auth.defaultPermission }}
+    database_uri = {{ include "mlf.dbUri" . | replace "%" "%%" }}
+    admin_username = {{ $v.auth.adminUser }}
+    authorization_function = chart_signin:authenticate
+    grant_default_workspace_access = false
+  accounts.json: {{ include "mlf.accounts" . | quote }}
+  {{- range $path, $_ := .Files.Glob "files/scripts/*.py" }}{{ if or (ne (base $path) "demo.py") $v.demo.enabled }}
+  {{ base $path }}: {{ $.Files.Get $path | toJson }}
+  {{- end }}{{ end }}
+{{- if not $sec }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $) | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+type: Opaque
+data:
+  admin-password: {{ include "common.secrets.password" (dict "secret" $full "key" "admin-password" "context" $) }}
+  # Protects MLflow's own forms.
+  server-key: {{ include "common.secrets.password" (dict "secret" $full "key" "server-key" "length" 48 "context" $) }}
+  # Encrypts keys of AI services that people store in MLflow. Without it they cannot be read again.
+  encryption-key: {{ include "common.secrets.password" (dict "secret" $full "key" "encryption-key" "length" 48 "context" $) }}
+  # Opens the numbers for Prometheus, nothing else.
+  metrics-password: {{ include "common.secrets.password" (dict "secret" $full "key" "metrics-password" "length" 40 "context" $) }}
+  # Of the company sign-in: encrypts the sessions; shows MLflow that a request comes from it.
+  cookie-secret: {{ include "common.secrets.password" (dict "secret" $full "key" "cookie-secret" "length" 32 "context" $) }}
+  proxy-password: {{ include "common.secrets.password" (dict "secret" $full "key" "proxy-password" "length" 64 "context" $) }}
+{{- end }}
+{{- if eq $v.database.mode "bundled" }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $full }}-db
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "database") | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+type: Opaque
+data:
+  db-password: {{ include "common.secrets.password" (dict "secret" (printf "%s-db" $full) "key" "db-password" "context" $) }}
+{{- end }}
+{{- if $v.trustedCA.openshift }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-trusted-ca
+  labels:
+    {{- include "common.labels.standard" (dict "context" $) | nindent 4 }}
+    config.openshift.io/inject-trusted-cabundle: "true"      # OpenShift fills it
+{{- end }}
+{{- if not $v.objectStorage.enabled }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $full }}-artifacts
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "web") | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: [{{ $v.persistence.artifacts.accessMode }}]
+  {{- with $v.persistence.artifacts.storageClass }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources: {requests: {storage: {{ $v.persistence.artifacts.size }}}}
+{{- end }}

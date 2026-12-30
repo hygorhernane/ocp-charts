@@ -13,7 +13,7 @@ capabilities, read-only root filesystem.
 ## Install
 
 ```sh
-helm install my-data oci://quay.io/hygorhernane/charts/ckan --version 0.1.0 \
+helm install my-data ckan --repo https://hygorhernane.github.io/ocp-charts --version 0.1.0 \
   --set exposure.host=data.apps.example.com --set ckan.admin.email=me@example.com \
   --set ckan.siteTitle="Open data of our city" --set ckan.language=pt_BR
 kubectl get secret my-data-ckan -o jsonpath='{.data.admin-password}' | base64 -d   # password of the user admin

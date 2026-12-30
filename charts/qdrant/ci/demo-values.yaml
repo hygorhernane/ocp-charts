@@ -1,0 +1,4 @@
+# Tested profile: one server with example data.
+demo: {enabled: true}
+persistence: {data: {size: 2Gi}}
+snapshots: {volume: {size: 2Gi}}

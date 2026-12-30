@@ -1,0 +1,18 @@
+MLflow {{ .Chart.AppVersion }} is being installed in namespace {{ .Release.Namespace }}.
+
+Address:   {{ include "mlf.url" . }}
+{{- if include "mlf.oidc" . }}
+People:    sign in with {{ .Values.auth.oidc.issuer }}. It must permit the address {{ include "mlf.url" . }}/oauth2/callback
+Programs:  use an account of MLflow, for example {{ .Values.auth.adminUser }}
+{{- else }}
+User:      {{ .Values.auth.adminUser }}
+{{- end }}
+Password:  kubectl -n {{ .Release.Namespace }} get secret {{ include "mlf.secret" . }} -o jsonpath='{.data.admin-password}' | base64 -d
+
+In a program:
+  export MLFLOW_TRACKING_URI={{ include "mlf.url" . }}      # inside the cluster: http://{{ include "common.names.fullname" . }}.{{ .Release.Namespace }}.svc:5000
+  export MLFLOW_TRACKING_USERNAME=... MLFLOW_TRACKING_PASSWORD=...
+
+Check:     helm test {{ .Release.Name }} -n {{ .Release.Namespace }}
+
+Keep the Secret {{ include "mlf.secret" . }} with your backups: without its encryption-key MLflow cannot read stored keys of AI services.

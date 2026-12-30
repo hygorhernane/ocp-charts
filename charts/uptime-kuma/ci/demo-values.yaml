@@ -1,0 +1,5 @@
+# Tested profile: demo.
+demo:
+  enabled: true
+exposure:
+  host: status.example.com

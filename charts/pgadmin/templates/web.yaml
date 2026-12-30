@@ -1,0 +1,105 @@
+{{- $v := .Values -}}{{- $full := include "common.names.fullname" . -}}
+{{- $p := get (dict "small" (list "100m" "256Mi" "1Gi") "medium" (list "250m" "512Mi" "2Gi") "large" (list "1" "1Gi" "4Gi")) $v.size -}}
+{{- $claim := default (printf "%s-data" $full) $v.persistence.data.existingClaim -}}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "web") | nindent 4 }}
+spec:
+  replicas: 1      # always one: pgAdmin keeps the connections to your databases in its memory
+  podManagementPolicy: Parallel      # so that a corrected setting also replaces a pod that never became ready
+  serviceName: {{ $full }}
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "web") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "common.labels.standard" (dict "context" $ "component" "web") | nindent 8 }}
+      annotations:
+        checksum/settings: {{ printf "%s%s%s" (include "pgadmin.settings" .) (include "pgadmin.servers" .) ((.Files.Glob "files/scripts/*.py").AsConfig) | sha256sum }}
+        {{- with $v.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- include "pgadmin.pod" . | nindent 6 }}
+      initContainers:
+        - name: setup
+          {{- include "pgadmin.container" . | nindent 10 }}
+          command: [/opt/venv/bin/python, /scripts/prepare.py]
+          env:
+            {{- include "pgadmin.env" . | nindent 12 }}
+            - {name: ADMIN_EMAIL, value: {{ $v.pgadmin.admin.email | quote }}}
+          resources: {requests: {cpu: 100m, memory: 256Mi}, limits: {memory: 768Mi}}
+          volumeMounts:
+            {{- include "pgadmin.mounts" . | nindent 12 }}
+            - {name: secrets, mountPath: /secrets, readOnly: true}
+            {{- if include "pgadmin.hasCa" . }}
+            - {name: ca-sources, mountPath: /ca-sources, readOnly: true}
+            {{- end }}
+      containers:
+        - name: pgadmin
+          {{- include "pgadmin.container" . | nindent 10 }}
+          env: {{- include "pgadmin.env" . | nindent 12 }}
+          ports: [{name: http, containerPort: 8080}]
+          startupProbe: {httpGet: {path: /misc/ping, port: http}, periodSeconds: 3, timeoutSeconds: 5, failureThreshold: 60}
+          readinessProbe: {httpGet: {path: /misc/ping, port: http}, periodSeconds: 10, timeoutSeconds: 10}
+          livenessProbe: {httpGet: {path: /misc/ping, port: http}, periodSeconds: 30, timeoutSeconds: 20, failureThreshold: 6}
+          resources:
+            {{- if $v.resources }}
+            {{- toYaml $v.resources | nindent 12 }}
+            {{- else }}
+            requests: {cpu: {{ index $p 0 | quote }}, memory: {{ index $p 1 }}}
+            limits: {memory: {{ index $p 2 }}}
+            {{- end }}
+          volumeMounts: {{- include "pgadmin.mounts" . | nindent 12 }}
+      volumes:
+        - {name: tmp, emptyDir: {}}
+        - {name: config, emptyDir: {}}
+        - {name: data, persistentVolumeClaim: {claimName: {{ $claim }}}}
+        - {name: settings, configMap: {name: {{ $full }}}}
+        - {name: scripts, configMap: {name: {{ $full }}-scripts}}
+        - {name: secrets, secret: {secretName: {{ include "pgadmin.secret" . }}, defaultMode: 0440, items: [{key: admin-password, path: admin-password}]}}
+        {{- if eq $v.auth.type "oidc" }}
+        - name: oidc
+          projected:
+            defaultMode: 0440
+            sources:
+              - secret: {name: {{ $v.auth.oidc.existingSecret }}, items: [{key: oidc-client-secret, path: oidc-client-secret}]}
+              - secret: {name: {{ include "pgadmin.secret" . }}, items: [{key: encryption-key, path: encryption-key}]}
+        {{- end }}
+        {{- if include "pgadmin.hasCa" . }}
+        - name: ca-sources
+          projected:
+            sources:
+              {{- with $v.trustedCA.existingConfigMap }}
+              - configMap: {name: {{ . }}}
+              {{- end }}
+              {{- if $v.trustedCA.openshift }}
+              - configMap: {name: {{ $full }}-trusted-ca, items: [{key: ca-bundle.crt, path: openshift-cluster.crt}]}
+              {{- end }}
+        {{- end }}
+{{- if not $v.persistence.data.existingClaim }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $claim }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "web") | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: [{{ $v.persistence.data.accessMode }}]
+  {{- with $v.persistence.data.storageClass }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources: {requests: {storage: {{ $v.persistence.data.size }}}}
+{{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "web") | nindent 4 }}
+spec:
+  ports: [{name: http, port: 8080, targetPort: http, protocol: TCP}]
+  selector: {{- include "common.labels.selector" (dict "context" $ "component" "web") | nindent 4 }}

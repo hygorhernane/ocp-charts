@@ -1,0 +1,30 @@
+apiVersion: v2
+name: pgadmin
+description: pgAdmin, the web page for PostgreSQL, with prepared servers, company sign-in and a demo database. For OpenShift and any Kubernetes.
+type: application
+version: 0.1.0
+appVersion: "9.20"
+kubeVersion: ">=1.29.0-0"
+home: https://github.com/hygorhernane/ocp-charts/tree/main/charts/pgadmin
+icon: https://raw.githubusercontent.com/hygorhernane/ocp-charts/main/charts/pgadmin/icon.svg
+sources:
+  - https://github.com/hygorhernane/ocp-charts/tree/main/charts/pgadmin
+  - https://github.com/hygorhernane/ocp-images/tree/main/apps/pgadmin4
+  - https://github.com/pgadmin-org/pgadmin4
+maintainers:
+  - name: Hygor Hernane
+    url: https://github.com/hygorhernane
+keywords: [pgadmin, postgresql, database, sql, openshift]
+dependencies:
+  - name: common
+    version: 0.1.x
+    repository: file://../common
+annotations:
+  charts.openshift.io/name: pgAdmin
+  charts.openshift.io/provider: Hygor Hernane
+  charts.openshift.io/supportURL: https://github.com/hygorhernane/ocp-charts/issues
+  artifacthub.io/license: Apache-2.0
+  artifacthub.io/containsSecurityUpdates: "false"
+  artifacthub.io/changes: |
+    - kind: added
+      description: First version

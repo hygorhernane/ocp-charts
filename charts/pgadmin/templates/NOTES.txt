@@ -1,0 +1,18 @@
+{{- $full := include "common.names.fullname" . -}}
+pgAdmin is being installed in namespace {{ .Release.Namespace }}. The first start takes about half a minute.
+
+Web:        {{ include "pgadmin.url" . }}
+User:       {{ .Values.pgadmin.admin.email }}
+Password:   kubectl -n {{ .Release.Namespace }} get secret {{ include "pgadmin.secret" . }} -o jsonpath='{.data.admin-password}' | base64 -d
+{{- if eq .Values.auth.type "oidc" }}
+Sign-in:    {{ .Values.auth.oidc.issuer }}; its redirect address must be {{ include "pgadmin.url" . }}/oauth2/authorize
+{{- end }}
+
+Check:      helm test {{ .Release.Name }} -n {{ .Release.Namespace }}
+{{- if .Values.demo.enabled }}
+
+Demo: open "Demo", "Example shop" in the list. User: shop. Its password:
+            kubectl -n {{ .Release.Namespace }} get secret {{ $full }}-demo -o jsonpath='{.data.db-password}' | base64 -d
+{{- end }}
+
+Your databases must let pgAdmin in: their network policies need to allow pods with the label app.kubernetes.io/instance={{ .Release.Name }} of this namespace.

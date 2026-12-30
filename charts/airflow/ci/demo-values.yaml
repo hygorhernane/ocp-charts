@@ -1,0 +1,6 @@
+# Tested profile: demo.
+size: small
+demo:
+  enabled: true
+exposure:
+  host: airflow.example.com

@@ -1,0 +1,88 @@
+{{- if .Values.dashboards.enabled }}
+{{- $v := .Values -}}{{- $d := $v.dashboards -}}{{- $full := include "common.names.fullname" . -}}
+{{- $n := int $d.replicaCount }}{{ if $v.ha.enabled }}{{ $n = max 2 $n }}{{ end -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $full }}-dashboards
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "dashboards") | nindent 4 }}
+spec:
+  replicas: {{ $n }}
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "dashboards") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "common.labels.standard" (dict "context" $ "component" "dashboards") | nindent 8 }}
+      annotations:
+        checksum/settings: {{ printf "%s%s" (include "opensearch.dashboardsSettings" .) (.Files.Get "files/scripts/dashboards.sh") | sha256sum }}
+        {{- with $v.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- include "opensearch.pod" . | nindent 6 }}
+      {{- if gt $n 1 }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "dashboards") | nindent 14 }}
+      {{- end }}
+      containers:
+        - name: dashboards
+          image: {{ include "common.images.image" (dict "image" $d.image "context" $) }}
+          imagePullPolicy: {{ $d.image.pullPolicy }}
+          {{- include "common.security.container" . | nindent 10 }}
+          command: [bash, /scripts/dashboards.sh]
+          ports: [{name: http, containerPort: 5601}]
+          startupProbe: {httpGet: {path: /app/login, port: http}, periodSeconds: 5, timeoutSeconds: 5, failureThreshold: 120}
+          readinessProbe: {httpGet: {path: /app/login, port: http}, periodSeconds: 10, timeoutSeconds: 10}
+          livenessProbe: {tcpSocket: {port: http}, periodSeconds: 30, timeoutSeconds: 5, failureThreshold: 6}
+          resources: {{- toYaml $d.resources | nindent 12 }}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+            - {name: settings, mountPath: /settings, readOnly: true}
+            - {name: scripts, mountPath: /scripts, readOnly: true}
+            - {name: secrets, mountPath: /secrets, readOnly: true}
+            - {name: http-ca, mountPath: /ca, readOnly: true}
+            {{- if include "opensearch.companyCa" . }}
+            - {name: company-ca, mountPath: /company-ca, readOnly: true}
+            {{- end }}
+      volumes:
+        - {name: tmp, emptyDir: {}}
+        - {name: settings, configMap: {name: {{ $full }}-dashboards}}
+        - {name: scripts, configMap: {name: {{ $full }}-scripts}}
+        - {name: http-ca, secret: {secretName: {{ default (include "opensearch.caSecret" .) $v.tls.http.existingSecret }}, defaultMode: 0440, items: [{key: ca.crt, path: ca.crt}]}}
+        - name: secrets
+          projected:
+            defaultMode: 0440
+            sources:
+              - secret: {name: {{ include "opensearch.secret" . }}, items: [{key: dashboards-password, path: dashboards-password}, {key: cookie-password, path: cookie-password}]}
+              {{- if eq $v.auth.type "oidc" }}
+              - secret: {name: {{ $v.auth.oidc.existingSecret }}, items: [{key: oidc-client-secret, path: oidc-client-secret}]}
+              {{- end }}
+        {{- with include "opensearch.companyCa" . }}
+        - {{- . | nindent 10 }}
+        {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}-dashboards
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "dashboards") | nindent 4 }}
+spec:
+  ports: [{name: http, port: 5601, targetPort: http, protocol: TCP}]
+  selector: {{- include "common.labels.selector" (dict "context" $ "component" "dashboards") | nindent 4 }}
+{{- if gt $n 1 }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $full }}-dashboards
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "dashboards") | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "dashboards") | nindent 6 }}
+{{- end }}
+{{- end }}

@@ -13,7 +13,7 @@
 ## Install
 
 ```sh
-helm install my-survey oci://quay.io/hygorhernane/charts/limesurvey --version 0.1.0 \
+helm install my-survey limesurvey --repo https://hygorhernane.github.io/ocp-charts --version 0.1.0 \
   --set exposure.host=survey.apps.example.com --set limesurvey.admin.email=me@example.com
 ```
 

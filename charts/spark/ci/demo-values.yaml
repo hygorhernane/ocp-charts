@@ -1,0 +1,5 @@
+# Tested profile: the demo.
+demo:
+  enabled: true
+exposure:
+  host: spark.example.com

@@ -1,0 +1,62 @@
+{{- $v := .Values -}}{{- $full := include "common.names.fullname" . -}}{{- $m := $v.monitoring -}}{{- $ns := .Release.Namespace -}}
+{{- if $m.serviceMonitor.enabled }}
+{{- range $c, $path := dict "master" "/metrics/master/prometheus" "worker" "/metrics/prometheus" }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ $full }}-{{ $c }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" $c) | nindent 4 }}
+spec:
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" $c) | nindent 6 }}
+  endpoints:
+    - {port: http, path: {{ $path }}, interval: {{ $m.serviceMonitor.interval }}}
+---
+{{- end }}
+{{- end }}
+{{- if $m.rules.enabled }}
+{{- $n := index (splitList " " (include "spark.workers" .)) 0 }}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $) | nindent 4 }}
+spec:
+  groups:
+    - name: {{ $full }}
+      rules:
+        - alert: SparkMasterDown
+          expr: {{ printf "absent(up{namespace=%q,service=%q} == 1)" $ns (printf "%s-ui" $full) | quote }}
+          for: 5m
+          labels: {severity: critical}
+          annotations: {summary: "Spark {{ $full }}: the master does not answer, no new program can start"}
+        - alert: SparkWorkersMissing
+          expr: {{ printf "metrics_master_aliveWorkers_Value{namespace=%q,service=%q} < %s" $ns (printf "%s-ui" $full) $n | quote }}
+          for: 10m
+          labels: {severity: warning}
+          annotations: {summary: {{ printf "Spark %s: only {{ $value }} of %s workers are there" $full $n | quote }}}
+        - alert: SparkProgramsWaiting
+          expr: {{ printf "metrics_master_waitingApps_Value{namespace=%q,service=%q} > 0" $ns (printf "%s-ui" $full) | quote }}
+          for: 15m
+          labels: {severity: warning}
+          annotations: {summary: {{ printf "Spark %s: {{ $value }} program(s) wait for free cores or memory" $full | quote }}}
+        {{- if $v.persistence.shared.enabled }}
+        - alert: SparkDiskAlmostFull
+          expr: {{ printf "kubelet_volume_stats_available_bytes{namespace=%q,persistentvolumeclaim=%q} / kubelet_volume_stats_capacity_bytes < 0.1" $ns (include "spark.sharedClaim" .) | quote }}
+          for: 15m
+          labels: {severity: warning}
+          annotations: {summary: "Spark {{ $full }}: less than 10% of the shared volume is free"}
+        {{- end }}
+{{- end }}
+{{- if $m.dashboards.enabled }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-dashboard
+  labels:
+    {{- include "common.labels.standard" (dict "context" $) | nindent 4 }}
+    {{- toYaml $m.dashboards.labels | nindent 4 }}
+data:
+  {{ $full }}.json: {{ .Files.Get "files/dashboard.json" | toJson }}
+{{- end }}

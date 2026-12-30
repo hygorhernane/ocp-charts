@@ -1,0 +1,36 @@
+{{- include "jenkins.validate" . -}}
+{{- $full := include "common.names.fullname" . -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $) | nindent 4 }}
+data:
+  jenkins.yaml: |
+    {{- include "jenkins.casc" . | nindent 4 }}
+  {{- if .Values.demo.enabled }}
+  demo-start.groovy: |
+    {{- .Files.Get "files/demo-start.groovy" | nindent 4 }}
+  {{- end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-test
+  labels: {{- include "common.labels.standard" (dict "context" $) | nindent 4 }}
+data:
+  {{- (.Files.Glob "files/scripts/*").AsConfig | nindent 2 }}
+{{- if .Values.trustedCA.openshift }}
+{{- range $ns := list .Release.Namespace (include "jenkins.agentNamespace" .) | uniq }}
+---
+# OpenShift fills this in with the authorities that the cluster trusts.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-trusted-ca
+  namespace: {{ $ns }}
+  labels:
+    {{- include "common.labels.standard" (dict "context" $) | nindent 4 }}
+    config.openshift.io/inject-trusted-cabundle: "true"
+{{- end }}
+{{- end }}

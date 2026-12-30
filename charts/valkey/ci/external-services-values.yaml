@@ -1,0 +1,9 @@
+# Tested profile: your own password, a pure cache.
+size: small
+valkey:
+  existingSecret: my-redis
+  existingSecretKey: redis-password
+  maxMemoryPolicy: allkeys-lru
+persistence:
+  data:
+    enabled: false

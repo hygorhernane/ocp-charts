@@ -1,0 +1,72 @@
+{{- $full := include "common.names.fullname" . -}}
+{{- $d := dict "context" $ "part" "setup" "code" false -}}
+{{- define "airflow.setup.podSpec" -}}
+{{- $d := dict "context" $ "part" "setup" "code" false -}}
+{{ include "airflow.pod" (merge (dict "account" (include "common.names.serviceAccount" .) "token" false) $d) }}
+restartPolicy: OnFailure
+{{- with include "airflow.initCa" . }}
+initContainers: {{- . | nindent 2 }}
+{{- end }}
+containers:
+  - name: setup
+    {{- include "airflow.container" . | nindent 4 }}
+    command: [bash, /scripts/setup.sh]
+    envFrom: {{- include "airflow.envFrom" . | nindent 6 }}
+    env:
+      - {name: ADMIN_USER, value: {{ .Values.airflow.admin.username | quote }}}
+      - {name: ADMIN_EMAIL, value: {{ .Values.airflow.admin.email | quote }}}
+      {{- include "airflow.env" $d | nindent 6 }}
+    {{- include "airflow.resources" (merge (dict "resources" dict) $d) | nindent 4 }}
+    volumeMounts: {{- include "airflow.mounts" $d | nindent 6 }}
+volumes: {{- include "airflow.volumes" $d | nindent 2 }}
+{{- end -}}
+{{- /* A Job cannot be changed, so its name carries a hash of what it runs: a change makes a new Job. */ -}}
+{{- $spec := include "airflow.setup.podSpec" . -}}
+{{- $labels := include "common.labels.selector" (dict "context" $ "component" "setup") -}}
+{{- $hash := printf "%s%s%v%s" $spec $labels .Values.setup.backoffLimit ((.Files.Glob "files/scripts/*").AsConfig) | sha256sum | trunc 8 -}}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $full | trunc 48 | trimSuffix "-" }}-setup-{{ $hash }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "setup") | nindent 4 }}
+spec:
+  backoffLimit: {{ .Values.setup.backoffLimit }}
+  template:
+    metadata:
+      labels: {{- $labels | nindent 8 }}
+    spec: {{- $spec | nindent 6 }}
+{{- if .Values.cleanup.enabled }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $full | trunc 44 | trimSuffix "-" }}-cleanup
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "cleanup") | nindent 4 }}
+spec:
+  schedule: {{ .Values.cleanup.schedule | quote }}
+  timeZone: {{ .Values.airflow.timezone | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        metadata:
+          labels: {{- include "common.labels.selector" (dict "context" $ "component" "cleanup") | nindent 12 }}
+        spec:
+          {{- include "airflow.pod" (merge (dict "account" (include "common.names.serviceAccount" .) "token" false) $d) | nindent 10 }}
+          restartPolicy: Never
+          {{- with include "airflow.initCa" . }}
+          initContainers: {{- . | nindent 12 }}
+          {{- end }}
+          containers:
+            - name: cleanup
+              {{- include "airflow.container" . | nindent 14 }}
+              command: [bash, -ec, 'exec /opt/airflow-venv/bin/airflow db clean --yes --skip-archive --clean-before-timestamp "$(date -u -d "-{{ int .Values.cleanup.keepDays }} days" +%Y-%m-%dT%H:%M:%S+00:00)"']
+              envFrom: {{- include "airflow.envFrom" . | nindent 16 }}
+              env: {{- include "airflow.env" $d | nindent 16 }}
+              {{- include "airflow.resources" (merge (dict "resources" dict) $d) | nindent 14 }}
+              volumeMounts: {{- include "airflow.mounts" $d | nindent 16 }}
+          volumes: {{- include "airflow.volumes" $d | nindent 12 }}
+{{- end }}

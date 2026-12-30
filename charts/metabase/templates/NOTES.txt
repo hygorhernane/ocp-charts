@@ -1,0 +1,10 @@
+Metabase {{ .Chart.AppVersion }} is being installed in namespace {{ .Release.Namespace }}. The first start takes about two minutes.
+
+Address:   {{ include "metabase.url" . }}
+User:      {{ .Values.metabase.admin.email }}
+Password:  kubectl -n {{ .Release.Namespace }} get secret {{ include "metabase.secret" . }} -o jsonpath='{.data.admin-password}' | base64 -d
+
+Check:     helm test {{ .Release.Name }} -n {{ .Release.Namespace }}
+Setup log: kubectl -n {{ .Release.Namespace }} logs -l app.kubernetes.io/instance={{ .Release.Name }},app.kubernetes.io/component=setup -c setup
+
+Keep the Secret {{ include "metabase.secret" . }} with your backups: without its encryption-key Metabase cannot read the passwords of your databases.

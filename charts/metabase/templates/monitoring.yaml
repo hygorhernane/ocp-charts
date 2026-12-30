@@ -1,0 +1,55 @@
+{{- $full := include "common.names.fullname" . -}}{{- $m := .Values.monitoring -}}
+{{- if $m.serviceMonitor.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "web") | nindent 4 }}
+spec:
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "web") | nindent 6 }}
+  endpoints:
+    - port: metrics
+      interval: {{ $m.serviceMonitor.interval }}
+{{- end }}
+{{- if $m.rules.enabled }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "web") | nindent 4 }}
+spec:
+  groups:
+    - name: {{ $full }}
+      rules:
+        - alert: MetabaseDown
+          expr: {{ printf "kube_deployment_status_replicas_available{namespace=%q,deployment=%q} < 1" .Release.Namespace $full | quote }}
+          for: 5m
+          labels: {severity: critical}
+          annotations: {summary: "Metabase {{ $full }} does not answer"}
+        {{- if eq .Values.database.mode "bundled" }}
+        - alert: MetabaseDatabaseDown
+          expr: {{ printf "kube_statefulset_status_replicas_ready{namespace=%q,statefulset=\"%s-db\"} < 1" .Release.Namespace $full | quote }}
+          for: 5m
+          labels: {severity: critical}
+          annotations: {summary: "Metabase {{ $full }}: its database does not answer"}
+        - alert: MetabaseDiskAlmostFull
+          expr: {{ printf "kubelet_volume_stats_available_bytes{namespace=%q,persistentvolumeclaim=\"data-%s-db-0\"} / kubelet_volume_stats_capacity_bytes < 0.1" .Release.Namespace $full | quote }}
+          for: 15m
+          labels: {severity: warning}
+          annotations: {summary: "Metabase {{ $full }}: less than 10% of the database's volume is free"}
+        {{- end }}
+{{- end }}
+{{- if $m.dashboards.enabled }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-dashboard
+  labels:
+    {{- include "common.labels.standard" (dict "context" $ "component" "web") | nindent 4 }}
+    {{- toYaml $m.dashboards.labels | nindent 4 }}
+data:
+  {{ $full }}.json: {{ .Files.Get "files/dashboard.json" | toJson }}
+{{- end }}

@@ -13,7 +13,7 @@ read-only root filesystem.
 ## Install
 
 ```sh
-helm install my-stats oci://quay.io/hygorhernane/charts/matomo --version 0.1.0 \
+helm install my-stats matomo --repo https://hygorhernane.github.io/ocp-charts --version 0.1.0 \
   --set exposure.host=stats.apps.example.com --set matomo.admin.email=me@example.com \
   --set matomo.firstSite.name="Our site" --set matomo.firstSite.url=https://www.example.com
 kubectl get secret my-stats-matomo -o jsonpath='{.data.admin-password}' | base64 -d   # password of the user admin

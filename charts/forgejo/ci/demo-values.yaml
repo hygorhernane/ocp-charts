@@ -1,0 +1,5 @@
+# Tested profile: demo, with metrics.
+demo:
+  enabled: true
+exposure:
+  host: git.example.com

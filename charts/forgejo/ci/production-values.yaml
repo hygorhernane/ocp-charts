@@ -1,0 +1,37 @@
+# Tested profile: database, cache and bucket outside, company sign-in, monitoring.
+size: medium
+exposure:
+  host: git.example.com
+persistence:
+  data:
+    storageClass: fast
+    size: 100Gi
+database:
+  mode: external
+  external:
+    host: postgresql.example.com
+    sslMode: require
+    existingSecret: forgejo-db
+cache:
+  mode: external
+  external:
+    host: valkey.example.com
+    existingSecret: forgejo-cache
+objectStorage:
+  enabled: true
+  endpoint: s3.example.com
+  bucket: forgejo
+  existingSecret: forgejo-bucket
+auth:
+  type: oidc
+  oidc:
+    issuer: https://sso.example.com
+    existingSecret: forgejo-oidc
+    adminGroup: platform
+monitoring:
+  serviceMonitor:
+    enabled: true
+  rules:
+    enabled: true
+  dashboards:
+    enabled: true

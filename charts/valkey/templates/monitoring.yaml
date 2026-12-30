@@ -1,0 +1,61 @@
+{{- $full := include "common.names.fullname" . -}}
+{{- if .Values.monitoring.serviceMonitor.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "server") | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "common.labels.selector" (dict "context" $ "component" "server") | nindent 6 }}
+      valkey-service: pods
+  endpoints: [{port: metrics, interval: {{ .Values.monitoring.serviceMonitor.interval }}}]
+{{- end }}
+{{- if .Values.monitoring.rules.enabled }}
+{{- $s := printf "namespace=%q,service=%q" .Release.Namespace (include "valkey.headless" .) }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "server") | nindent 4 }}
+spec:
+  groups:
+    - name: {{ $full }}
+      rules:
+        - alert: ValkeyDown
+          expr: {{ printf "redis_up{%s} == 0" $s | quote }}
+          for: 2m
+          labels: {severity: critical}
+          annotations: {summary: "Valkey {{ $full }} does not answer in pod {{ "{{ $labels.pod }}" }}"}
+        - alert: ValkeyMemoryAlmostFull
+          expr: {{ printf "redis_memory_used_bytes{%s} / redis_memory_max_bytes{%s} > 0.9" $s $s | quote }}
+          for: 10m
+          labels: {severity: warning}
+          annotations: {summary: "Valkey {{ $full }} uses more than 90% of its memory for data in pod {{ "{{ $labels.pod }}" }}"}
+        {{- if .Values.ha.enabled }}
+        - alert: ValkeyNoPrimary
+          expr: {{ printf "(sum(redis_instance_info{%s,role=\"master\"}) or vector(0)) != 1" $s | quote }}
+          for: 2m
+          labels: {severity: critical}
+          annotations: {summary: "Valkey {{ $full }} has no primary, or more than one"}
+        - alert: ValkeyReplicaOutOfStep
+          expr: {{ printf "redis_master_link_up{%s} == 0" $s | quote }}
+          for: 5m
+          labels: {severity: warning}
+          annotations: {summary: "Valkey {{ $full }}: pod {{ "{{ $labels.pod }}" }} does not get the primary's changes"}
+        {{- end }}
+{{- end }}
+{{- if .Values.monitoring.dashboards.enabled }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-dashboard
+  labels:
+    {{- include "common.labels.standard" (dict "context" $ "component" "server") | nindent 4 }}
+    {{- toYaml .Values.monitoring.dashboards.labels | nindent 4 }}
+data:
+  {{ $full }}.json: {{ .Files.Get "files/dashboard.json" | toJson }}
+{{- end }}

@@ -14,7 +14,7 @@ permissions: any user ID, no capabilities, read-only root filesystem.
 ## Install
 
 ```sh
-helm install my-cloud oci://quay.io/hygorhernane/charts/nextcloud --version 0.1.0 --set exposure.host=cloud.apps.example.com
+helm install my-cloud nextcloud --repo https://hygorhernane.github.io/ocp-charts --version 0.1.0 --set exposure.host=cloud.apps.example.com
 ```
 
 The first install takes about a minute plus image download. Then sign in as `admin`:

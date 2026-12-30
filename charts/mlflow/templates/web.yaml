@@ -1,0 +1,174 @@
+{{- $v := .Values -}}{{- $full := include "common.names.fullname" . -}}{{- $web := dict "context" $ "component" "web" -}}{{- $o := $v.auth.oidc -}}{{- $oidc := include "mlf.oidc" . -}}
+{{- $alone := and (not $v.objectStorage.enabled) (ne $v.persistence.artifacts.accessMode "ReadWriteMany") -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" $web | nindent 4 }}
+spec:
+  replicas: {{ ternary (int $v.ha.replicas) 1 $v.ha.enabled }}
+  {{- if or $alone $v.mlflow.jobs }}
+  strategy: {type: Recreate}      # the volume can only be used by one pod
+  {{- else }}
+  strategy: {type: RollingUpdate, rollingUpdate: {maxUnavailable: 0, maxSurge: 1}}
+  {{- end }}
+  selector:
+    matchLabels: {{- include "common.labels.selector" $web | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "common.labels.selector" $web | nindent 8 }}
+        mlflow-database: "true"
+        {{- with $v.commonLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      annotations:
+        checksum/config: {{ include "mlf.accounts" . | cat (.Files.Glob "files/scripts/*.py").AsConfig $v.auth.defaultPermission (toJson $v.database) | sha256sum }}
+        {{- with $v.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- include "mlf.pod" . | nindent 6 }}
+      {{- if $v.ha.enabled }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {{- include "common.labels.selector" $web | nindent 14 }}
+      {{- end }}
+      terminationGracePeriodSeconds: 60
+      initContainers:
+        - name: setup      # authorities, tables, accounts
+          {{- include "mlf.container" (dict "context" $ "run" "setup") | nindent 10 }}
+          env:
+            {{- include "mlf.dbEnv" . | nindent 12 }}
+            - {name: ACCOUNT_0, valueFrom: {secretKeyRef: {name: {{ include "mlf.secret" . }}, key: admin-password}}}
+            {{- range $i, $a := $v.auth.accounts }}
+            - {name: ACCOUNT_{{ add1 $i }}, valueFrom: {secretKeyRef: {name: {{ $a.existingSecret }}, key: password}}}
+            {{- end }}
+          resources: {requests: {cpu: 100m, memory: 256Mi}, limits: {memory: 768Mi}}
+          volumeMounts: {{- include "mlf.mounts" . | nindent 12 }}
+      containers:
+        - name: mlflow
+          {{- include "mlf.container" (dict "context" $) | nindent 10 }}
+          args:
+            - server
+            - --host=0.0.0.0
+            - --port=5000
+            - --workers={{ index (include "mlf.preset" . | fromJsonArray) 0 }}
+            - --app-name=basic-auth
+            {{- if $v.monitoring.serviceMonitor.enabled }}
+            - --expose-prometheus=/tmp/metrics
+            {{- end }}
+          env: {{- include "mlf.env" . | nindent 12 }}
+          {{- with $v.mlflow.envFrom }}
+          envFrom: {{- toYaml . | nindent 12 }}
+          {{- end }}
+          ports: [{name: http, containerPort: 5000}]
+          startupProbe: {httpGet: {path: /health, port: http}, periodSeconds: 3, timeoutSeconds: 5, failureThreshold: 100}
+          readinessProbe: {httpGet: {path: /health, port: http}, periodSeconds: 5, timeoutSeconds: 5}
+          livenessProbe: {httpGet: {path: /health, port: http}, periodSeconds: 20, timeoutSeconds: 10, failureThreshold: 6}
+          lifecycle: {preStop: {sleep: {seconds: 8}}}      # requests on their way still arrive
+          resources: {{- include "mlf.resources" . | nindent 12 }}
+          volumeMounts:
+            {{- include "mlf.mounts" . | nindent 12 }}
+            {{- if not $v.objectStorage.enabled }}
+            - {name: artifacts, mountPath: /artifacts}
+            {{- end }}
+        {{- if $oidc }}
+        - name: sign-in
+          image: {{ include "common.images.image" (dict "image" $v.auth.proxy.image "context" $) }}
+          imagePullPolicy: {{ $v.auth.proxy.image.pullPolicy }}
+          {{- include "common.security.container" . | nindent 10 }}
+          args:
+            - --http-address=0.0.0.0:4180
+            - --upstream=http://127.0.0.1:5000
+            - --upstream-timeout=10m
+            - --provider=oidc
+            - --oidc-issuer-url={{ $o.issuer }}
+            - --client-id={{ $o.clientId }}
+            - --redirect-url={{ include "mlf.url" . }}/oauth2/callback
+            - --scope={{ join " " $o.scopes }}
+            - --code-challenge-method=S256
+            - --oidc-email-claim={{ $o.emailClaim }}
+            - --oidc-groups-claim={{ $o.groupsClaim }}
+            {{- if $o.allowUnverifiedEmail }}
+            - --insecure-oidc-allow-unverified-email=true
+            {{- end }}
+            - --email-domain=*
+            {{- range $o.allowedGroups }}
+            - {{ printf "--allowed-group=%s" . | quote }}
+            {{- end }}
+            - --skip-provider-button=true
+            - --approval-prompt=auto      # people are not asked to agree again at every sign-in
+            - --cookie-name={{ ternary "__Host-mlflow" "mlflow" $v.exposure.tls.enabled }}
+            - --cookie-secure={{ $v.exposure.tls.enabled }}
+            - --cookie-samesite=lax
+            - --cookie-expire={{ int $o.sessionHours }}h
+            # MLflow gets the mail address as the user, with a password that only this container knows, and the groups. Headers of that kind from
+            # visitors are thrown away first. Never set skip-auth-strip-headers=false: it keeps them, and anybody could name a group.
+            - --pass-basic-auth=true
+            - --prefer-email-to-user=true
+            - --skip-auth-strip-headers=true
+            - --api-route=^/ajax-api/
+            - --silence-ping-logging=true
+            {{- if include "mlf.hasCa" . }}
+            - --provider-ca-file=/ca/ca.pem
+            {{- end }}
+          env:
+            - {name: OAUTH2_PROXY_CLIENT_SECRET, valueFrom: {secretKeyRef: {name: {{ $o.existingSecret }}, key: oidc-client-secret}}}
+            - {name: OAUTH2_PROXY_COOKIE_SECRET, valueFrom: {secretKeyRef: {name: {{ include "mlf.secret" . }}, key: cookie-secret}}}
+            - {name: OAUTH2_PROXY_BASIC_AUTH_PASSWORD, valueFrom: {secretKeyRef: {name: {{ include "mlf.secret" . }}, key: proxy-password}}}
+          ports: [{name: sign-in, containerPort: 4180}]
+          readinessProbe: {httpGet: {path: /ping, port: sign-in}, periodSeconds: 5}
+          livenessProbe: {httpGet: {path: /ping, port: sign-in}, periodSeconds: 20, failureThreshold: 6}
+          lifecycle: {preStop: {sleep: {seconds: 8}}}
+          resources: {{- toYaml $v.auth.proxy.resources | nindent 12 }}
+          {{- if include "mlf.hasCa" . }}
+          volumeMounts: [{name: ca, mountPath: /ca, readOnly: true}]
+          {{- end }}
+        {{- end }}
+      volumes:
+        - {name: tmp, emptyDir: {}}
+        - {name: config, configMap: {name: {{ $full }}}}
+        {{- if not $v.objectStorage.enabled }}
+        - {name: artifacts, persistentVolumeClaim: {claimName: {{ $full }}-artifacts}}
+        {{- end }}
+        {{- if include "mlf.hasCa" . }}
+        - {name: ca, emptyDir: {}}
+        - name: ca-sources
+          projected:
+            sources:
+              {{- with $v.trustedCA.existingConfigMap }}
+              - configMap: {name: {{ . }}}
+              {{- end }}
+              {{- if $v.trustedCA.openshift }}
+              - configMap: {name: {{ $full }}-trusted-ca, items: [{key: ca-bundle.crt, path: openshift-cluster.crt}]}
+              {{- end }}
+        {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" $web | nindent 4 }}
+spec:
+  ports:
+    - {name: http, port: 5000, targetPort: http, protocol: TCP}
+    {{- if $oidc }}
+    - {name: sign-in, port: 4180, targetPort: sign-in, protocol: TCP}
+    {{- end }}
+  selector: {{- include "common.labels.selector" $web | nindent 4 }}
+{{- if $v.ha.enabled }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" $web | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {{- include "common.labels.selector" $web | nindent 6 }}
+{{- end }}

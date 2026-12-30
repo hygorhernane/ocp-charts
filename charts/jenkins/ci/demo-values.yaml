@@ -1,0 +1,6 @@
+# Tested profile: demo (an example pipeline that runs once).
+size: small
+demo:
+  enabled: true
+exposure:
+  host: jenkins.example.com
