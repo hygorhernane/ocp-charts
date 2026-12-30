@@ -5,9 +5,9 @@ permissions, and on any Kubernetes. Every chart uses hardened images from
 [hygorhernane/ocp-images](https://github.com/hygorhernane/ocp-images), built on Red Hat Hardened Images and Universal
 Base Images.
 
-> **Status:** the charts are here and tested on OpenShift, but not released yet: their images are not on Quay, so an
-> install from this code waits for images. To try one now, build its images from `ocp-images`, push them to your own
-> registry and set `image.registry` and `image.repository`.
+> **Status:** the charts are tested on OpenShift, and their images are public on
+> [quay.io/hygorhernane](https://quay.io/user/hygorhernane). There is no Helm repository yet: install from this code, as
+> shown under [Install](#install). The images are not signed yet.
 
 - **Secure by default.** Runs under OpenShift's `restricted-v2` SCC and Kubernetes "restricted" Pod Security:
   non-root with any UID, no privilege escalation, all capabilities dropped, read-only root filesystem where the
@@ -54,20 +54,31 @@ Base Images.
 | [mlflow](charts/mlflow) | MLflow 3.19 with PostgreSQL, experiments, models and AI traces, never open | 0.1.0 |
 | [vector](charts/vector) | Vector 0.64, takes logs and metrics from programs, hides secrets in them and passes them on: buckets, Splunk, Datadog, Loki and more | 0.1.0 |
 | [qdrant](charts/qdrant) | Qdrant 1.21, finds things by their meaning for AI search and assistants, one or several servers, never open | 0.1.0 |
+| [influxdb](charts/influxdb) | InfluxDB 2.10, a database for numbers over time, with accounts, buckets and backups | 0.1.0 |
+| [zookeeper](charts/zookeeper) | Apache ZooKeeper 3.9, one or several servers, for Solr, ClickHouse, HBase and others | 0.1.0 |
 
 Coming next: openDesk. See the [roadmap](https://github.com/hygorhernane/ocp-charts/issues).
 
 ## Install
 
-Once the charts are released:
+From a copy of this repository:
 
 ```sh
-helm repo add ocp-charts https://hygorhernane.github.io/ocp-charts
-helm repo update
-helm install my-app ocp-charts/<chart>
+git clone https://github.com/hygorhernane/ocp-charts
+cd ocp-charts
+helm dependency build charts/nextcloud
+helm install my-cloud charts/nextcloud --set exposure.host=cloud.apps.example.com
+```
 
-# or in one line, without adding the repository
-helm install my-app <chart> --repo https://hygorhernane.github.io/ocp-charts
+Each chart's README names the values it needs. Where it says `<chart> --repo https://hygorhernane.github.io/ocp-charts
+--version 0.1.0`, write `charts/<chart>` instead: that address comes with the first release.
+
+Argo CD cannot read this repository directly: it uses Git's SHA-256 format, which Argo CD 3.6 (tested) does not know. Until
+the charts are released, package a chart and keep it in a registry of your own:
+
+```bash
+helm package charts/nextcloud
+helm push nextcloud-0.1.0.tgz oci://registry.example.com/charts
 ```
 
 ## Repository layout
