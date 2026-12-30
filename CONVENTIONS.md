@@ -126,6 +126,7 @@
 | `tls.verifyClients` | Clients need a certificate of their own |
 | `snapshots.volume.*`, `snapshots.s3.*` | For databases that make their own backup files: where those go. `backup.keep` counts files where the program has no notion of days |
 | `ha.copies` | How many servers keep each part of the data, for programs that spread it |
+| `backup.keep`, `backup.restore` | How many backups stay; what the suspended CronJob `<name>-restore` takes: `latest` or the name of one |
 | `backup.oadp.*` | Example Schedule and hooks |
 
 Each chart has `values.schema.json` that rejects invalid combinations, and `ci/<profile>-values.yaml` for the

@@ -1,0 +1,20 @@
+# Tested profile: encryption inside and outside, buckets and accounts from the values, backups on a volume and in a bucket, monitoring.
+size: medium
+influxdb:
+  organization: factory
+  bucket: machines
+  retention: 90d
+  buckets:
+    - {name: energy, retention: 52w, description: "Meters, every 15 minutes"}
+  accounts:
+    - {name: telegraf, existingSecret: telegraf-influxdb, write: [machines, energy]}
+    - {name: grafana, existingSecret: grafana-influxdb, read: [machines, energy]}
+tls: {enabled: true}
+persistence: {data: {size: 5Gi}, backup: {size: 5Gi}}
+backup: {enabled: true}
+objectStorage: {enabled: true, endpoint: https://s3.example.com, bucket: influxdb, existingSecret: influxdb-s3}
+exposure: {type: auto, host: influxdb.example.com}
+monitoring:
+  serviceMonitor: {enabled: true}
+  rules: {enabled: true}
+  dashboards: {enabled: true}

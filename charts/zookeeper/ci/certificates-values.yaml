@@ -1,0 +1,4 @@
+# Tested profile: programs sign in with a certificate instead of a password.
+auth: {enabled: false}
+tls: {enabled: true, verifyClients: true}
+persistence: {data: {size: 1Gi}}

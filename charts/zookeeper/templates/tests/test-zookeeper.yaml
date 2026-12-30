@@ -1,0 +1,16 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ include "common.names.fullname" . }}-test
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "test") | nindent 4 }}
+  annotations:
+    helm.sh/hook: test
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  restartPolicy: Never
+  {{- include "zk.pod" . | nindent 2 }}
+  containers:
+    - name: test
+      command: [bash, /scripts/test.sh]
+      {{- include "zk.client.container" . | nindent 6 }}
+  volumes: {{- include "zk.client.volumes" . | nindent 4 }}

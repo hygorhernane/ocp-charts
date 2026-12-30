@@ -1,0 +1,34 @@
+{{- $full := include "common.names.fullname" . -}}{{- $ns := .Release.Namespace -}}{{- $sch := include "ifx.scheme" . -}}
+InfluxDB {{ .Chart.AppVersion }} is being installed in namespace {{ $ns }}.
+
+Address:   {{ include "ifx.url" . }}
+{{- if ne (include "common.exposure.type" .) "none" }}
+Web page:  https://{{ .Values.exposure.host }}
+{{- else }}
+Web page:  kubectl -n {{ $ns }} port-forward svc/{{ $full }} 8086    then {{ $sch }}://localhost:8086
+{{- end }}
+User:      {{ .Values.influxdb.adminUser }}
+Password:  kubectl -n {{ $ns }} get secret {{ include "ifx.secret" . }} -o jsonpath='{.data.admin-password}' | base64 -d
+Token:     admin-token in the same Secret may do everything. Programs get tokens or accounts of their own, see the README
+{{- if .Values.tls.enabled }}
+Encrypted: programs need the certificate ca.crt from the Secret {{ include "ifx.tlsSecret" . }}
+{{- end }}
+
+Check:     helm test {{ .Release.Name }} -n {{ $ns }}
+{{- if .Values.demo.enabled }}
+
+Demo: on the web page open Dashboards, "Demo: weather", and set the time range to the past 7 days. The numbers are made up.
+{{- end }}
+{{- if not .Values.persistence.data.enabled }}
+
+WARNING: persistence.data.enabled=false. Everything is gone when the pod restarts.
+{{- end }}
+{{- if and .Values.networkPolicy.enabled (not .Values.networkPolicy.from) }}
+
+Only pods of this namespace may connect{{ if ne (include "common.exposure.type" .) "none" }}, besides the public address{{ end }}. For others, set networkPolicy.from.
+{{- end }}
+{{- if not .Values.influxdb.existingSecret }}
+
+With Argo CD or another tool that only renders the chart, set influxdb.existingSecret{{ if .Values.tls.enabled }} and tls.existingSecret{{ end }}: generated values would
+change on every sync, and InfluxDB would no longer know them.
+{{- end }}

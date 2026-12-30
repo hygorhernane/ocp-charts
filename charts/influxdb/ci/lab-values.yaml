@@ -1,0 +1,2 @@
+# Tested profile: one small server.
+persistence: {data: {size: 2Gi}}

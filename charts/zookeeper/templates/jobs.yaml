@@ -1,0 +1,118 @@
+{{- $full := include "common.names.fullname" . -}}
+{{- if .Values.demo.enabled }}
+{{- $labels := include "common.labels.standard" (dict "context" $ "component" "demo") }}
+{{- /* The name carries a hash of everything the Job runs with: a Job cannot be changed, only replaced. */}}
+{{- $hash := printf "%s%s%s%s%s" (include "zk.pod" .) (include "zk.client.container" .) $labels (.Files.Get "files/scripts/demo.sh") (.Files.Get "files/scripts/zk.sh") | sha256sum | trunc 8 }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $full | trunc 48 | trimSuffix "-" }}-demo-{{ $hash }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  backoffLimit: 10
+  template:
+    metadata:
+      labels: {{- $labels | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      {{- include "zk.pod" . | nindent 6 }}
+      containers:
+        - name: demo
+          command: [bash, /scripts/demo.sh]
+          {{- include "zk.client.container" . | nindent 10 }}
+      volumes: {{- include "zk.client.volumes" . | nindent 8 }}
+{{- end }}
+{{- if .Values.backup.enabled }}
+{{- $labels := include "common.labels.standard" (dict "context" $ "component" "backup") }}
+{{- $o := .Values.objectStorage }}{{- $vol := .Values.persistence.backup }}
+{{- range $what := list "backup" "restore" }}
+---
+{{- if eq $what "restore" }}
+# Never runs by itself: kubectl create job <name> --from=cronjob/{{ $full | trunc 44 | trimSuffix "-" }}-restore
+{{- end }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $full | trunc 44 | trimSuffix "-" }}-{{ $what }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  schedule: {{ $.Values.backup.schedule | quote }}
+  suspend: {{ eq $what "restore" }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    metadata:
+      labels: {{- $labels | nindent 8 }}
+    spec:
+      backoffLimit: {{ ternary 0 2 (eq $what "restore") }}
+      template:
+        metadata:
+          labels: {{- $labels | nindent 12 }}
+        spec:
+          restartPolicy: Never
+          {{- include "zk.pod" $ | nindent 10 }}
+          containers:
+            - name: {{ $what }}
+              image: {{ include "common.images.image" (dict "image" $.Values.tools.image "context" $) }}
+              imagePullPolicy: {{ $.Values.tools.image.pullPolicy }}
+              {{- include "common.security.container" $ | nindent 14 }}
+              command: [python3, /scripts/backup.py, {{ ternary "save" "restore" (eq $what "backup") }}]
+              env:
+                - {name: PYTHONDONTWRITEBYTECODE, value: "1"}
+                - {name: PYTHONUNBUFFERED, value: "1"}
+                - {name: PODS, value: {{ include "zk.pods" $ | quote }}}
+                - {name: KEEP, value: {{ $.Values.backup.keep | quote }}}
+                - {name: VOLUME, value: {{ $vol.enabled | quote }}}
+                - {name: RESTORE, value: {{ $.Values.backup.restore | quote }}}
+                {{- if $o.enabled }}
+                - {name: S3_ENDPOINT, value: {{ $o.endpoint | quote }}}
+                - {name: S3_REGION, value: {{ $o.region | quote }}}
+                - {name: S3_BUCKET, value: {{ $o.bucket | quote }}}
+                - {name: S3_PREFIX, value: {{ default (printf "%s/%s" $.Release.Namespace $full) $o.prefix | quote }}}
+                - {name: S3_ID, valueFrom: {secretKeyRef: {name: {{ $o.existingSecret }}, key: {{ $o.accessKeyKey }}}}}
+                - {name: S3_KEY, valueFrom: {secretKeyRef: {name: {{ $o.existingSecret }}, key: {{ $o.secretKeyKey }}}}}
+                {{- end }}
+              resources:
+                requests: {cpu: 20m, memory: 64Mi}
+                limits: {memory: {{ ternary "4Gi" "1Gi" (eq $.Values.size "large") }}}      # holds one backup in memory
+              volumeMounts:
+                - {name: scripts, mountPath: /scripts, readOnly: true}
+                - {name: secrets, mountPath: /secrets, readOnly: true}
+                - {name: tls, mountPath: /tls, readOnly: true}
+                - {name: backup, mountPath: /backup}
+                - {name: tmp, mountPath: /tmp}
+                {{- if $.Values.trustedCA.existingConfigMap }}
+                - {name: company-ca, mountPath: /company-ca, readOnly: true}
+                {{- end }}
+          volumes:
+            - {name: scripts, configMap: {name: {{ $full }}-scripts}}
+            - {name: secrets, secret: {secretName: {{ include "zk.secret" $ }}}}
+            - {name: tls, secret: {secretName: {{ include "zk.tlsSecret" $ }}}}
+            - {name: tmp, emptyDir: {}}
+            {{- with $.Values.trustedCA.existingConfigMap }}
+            - {name: company-ca, configMap: {name: {{ . }}}}
+            {{- end }}
+            {{- if $vol.enabled }}
+            - {name: backup, persistentVolumeClaim: {claimName: {{ $full }}-backup}}
+            {{- else }}
+            - {name: backup, emptyDir: {}}
+            {{- end }}
+{{- end }}
+{{- if $vol.enabled }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $full }}-backup
+  labels: {{- $labels | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: [{{ $vol.accessMode }}]
+  {{- with $vol.storageClass }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources: {requests: {storage: {{ $vol.size }}}}
+{{- end }}
+{{- end }}

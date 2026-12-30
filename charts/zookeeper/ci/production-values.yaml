@@ -1,0 +1,14 @@
+# Tested profile: three servers, encrypted, one account for each program, backups on a volume and in a bucket, monitoring.
+ha: {enabled: true}
+auth:
+  accounts:
+    - {name: solr}
+    - {name: hbase, existingSecret: hbase-zookeeper}
+tls: {enabled: true}
+persistence: {data: {size: 2Gi}, backup: {size: 1Gi}}
+backup: {enabled: true}
+objectStorage: {enabled: true, endpoint: https://s3.example.com, bucket: zookeeper, existingSecret: zookeeper-s3}
+monitoring:
+  serviceMonitor: {enabled: true}
+  rules: {enabled: true}
+  dashboards: {enabled: true}

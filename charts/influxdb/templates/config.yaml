@@ -1,0 +1,58 @@
+{{- include "ifx.validate" . -}}
+{{- $full := include "common.names.fullname" . -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $) | nindent 4 }}
+data:
+  config.json: {{ include "ifx.config" . | quote }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-scripts
+  labels: {{- include "common.labels.standard" (dict "context" $) | nindent 4 }}
+data:
+  {{- (.Files.Glob "files/scripts/*").AsConfig | nindent 2 }}
+{{- if or .Values.influxdb.buckets .Values.influxdb.accounts }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-wanted
+  labels: {{- include "common.labels.standard" (dict "context" $) | nindent 4 }}
+data:
+  wanted.json: {{ include "ifx.wanted" . | quote }}
+{{- end }}
+{{- if not .Values.influxdb.existingSecret }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $) | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep   # the volume stays too, and opens only with this token
+type: Opaque
+data:
+  admin-password: {{ include "common.secrets.password" (dict "secret" $full "key" "admin-password" "length" 24 "prefix" "Ab1-" "context" $) }}
+  admin-token: {{ include "common.secrets.password" (dict "secret" $full "key" "admin-token" "length" 64 "context" $) }}
+{{- end }}
+{{- if and .Values.tls.enabled (not .Values.tls.existingSecret) }}
+{{- include "ifx.tls" . }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $full }}-tls
+  labels: {{- include "common.labels.standard" (dict "context" $) | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+    influxdb/hosts: {{ .Values.tls.made.Sum | quote }}
+type: kubernetes.io/tls
+data:
+  ca.crt: {{ .Values.tls.made.Ca }}
+  tls.crt: {{ .Values.tls.made.Crt }}
+  tls.key: {{ .Values.tls.made.Key }}
+{{- end }}

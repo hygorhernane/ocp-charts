@@ -1,0 +1,41 @@
+{{- $full := include "common.names.fullname" . -}}{{- $ns := .Release.Namespace -}}
+ZooKeeper {{ .Chart.AppVersion }} is being installed in namespace {{ $ns }}, with {{ include "zk.replicas" . }} server(s).
+
+Address:   {{ include "zk.connect" . }}
+{{- if .Values.auth.enabled }}
+Accounts:
+{{- range .Values.auth.accounts }}
+  {{ .name }}: Secret {{ include "zk.account" (list $ .) }}{{ if not .existingSecret }}. Java programs read its key jaas.conf{{ end }}
+{{- else }}
+  none yet, see auth.accounts
+{{- end }}
+  Programs must also set -Dzookeeper.fips-mode=false: ZooKeeper 3.9 switches the sign-in with passwords off otherwise.
+{{- else if .Values.tls.verifyClients }}
+Sign-in:   programs show a certificate of the authority in the Secret {{ include "zk.tlsSecret" . }}
+{{- else }}
+
+WARNING: auth.enabled=false. Everyone who reaches the address can read, change and delete everything.
+{{- end }}
+{{- if .Values.tls.enabled }}
+Encrypted: programs need the certificate ca.crt from the Secret {{ include "zk.tlsSecret" . }}
+{{- end }}
+
+Look in:   kubectl -n {{ $ns }} exec -it {{ $full }}-0 -- bash /scripts/zk.sh ls -R /
+Check:     helm test {{ .Release.Name }} -n {{ $ns }}
+{{- if not .Values.persistence.data.enabled }}
+
+WARNING: persistence.data.enabled=false. Everything is gone when the pod restarts.
+{{- end }}
+{{- if eq (toString .Values.zookeeper.allowEmptyStart) "true" }}
+
+WARNING: zookeeper.allowEmptyStart=true is for one start only. Set it back to auto, or to false with Argo CD.
+{{- end }}
+{{- if and .Values.networkPolicy.enabled (not .Values.networkPolicy.from) }}
+
+Only pods of this namespace may connect. For others, set networkPolicy.from.
+{{- end }}
+{{- if or (not .Values.auth.existingSecret) (not .Values.tls.existingSecret) }}
+
+With Argo CD or another tool that only renders the chart, set auth.existingSecret, tls.existingSecret and an existingSecret for every
+account: generated values would change on every sync.
+{{- end }}

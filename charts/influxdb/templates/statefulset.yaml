@@ -1,0 +1,106 @@
+{{- $full := include "common.names.fullname" . -}}{{- $probe := include "ifx.scheme" . | upper -}}
+{{- $sel := include "common.labels.selector" (dict "context" $ "component" "server") -}}
+{{- $lab := include "common.labels.standard" (dict "context" $ "component" "server") -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}
+  labels:
+    {{- $lab | nindent 4 }}
+    influxdb-service: main
+spec:
+  ports: [{name: http, port: 8086, targetPort: http, protocol: TCP}]
+  selector: {{- $sel | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $full }}
+  labels: {{- $lab | nindent 4 }}
+spec:
+  replicas: 1      # the open source InfluxDB is one server
+  serviceName: {{ $full }}
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels: {{- $sel | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- $lab | nindent 8 }}
+      annotations:
+        checksum/config: {{ include "ifx.config" . | sha256sum }}
+        checksum/first: {{ printf "%s%s" (.Files.Get "files/scripts/first.py") (.Files.Get "files/scripts/ifx.py") | sha256sum }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- include "ifx.tools.pod" . | nindent 6 }}
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: influxdb
+          image: {{ include "common.images.image" (dict "image" .Values.image "context" $) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- include "common.security.container" . | nindent 10 }}
+          env:
+            - {name: INFLUXD_CONFIG_PATH, value: /config/config.json}
+            - {name: INFLUX_CONFIGS_PATH, value: /tmp/influx}      # for the tool influx: kubectl exec ... -- influx ...
+            - {name: INFLUX_HOST, value: "{{ include "ifx.scheme" . }}://localhost:8086"}
+            {{- if .Values.tls.enabled }}
+            - {name: SSL_CERT_FILE, value: /tls/ca.crt}
+            {{- end }}
+          ports:
+            - {name: http, containerPort: 8086}
+          startupProbe: {httpGet: {path: /health, port: http, scheme: {{ $probe }}}, periodSeconds: 2, timeoutSeconds: 5, failureThreshold: 900}
+          readinessProbe: {httpGet: {path: /health, port: http, scheme: {{ $probe }}}, periodSeconds: 5, timeoutSeconds: 5}
+          livenessProbe: {httpGet: {path: /ping, port: http, scheme: {{ $probe }}}, periodSeconds: 20, timeoutSeconds: 10, failureThreshold: 6}
+          resources: {{- include "ifx.resources" . | nindent 12 }}
+          volumeMounts:
+            - {name: config, mountPath: /config, readOnly: true}
+            - {name: data, mountPath: /var/lib/influxdb2}
+            - {name: tmp, mountPath: /tmp}
+            {{- if .Values.tls.enabled }}
+            - {name: tls, mountPath: /tls, readOnly: true}
+            {{- end }}
+        # Makes the administrator before the Service leads anybody here, and tells when the token of the Secret does not fit.
+        - name: first
+          {{- include "ifx.tools.container" . | nindent 10 }}
+          command: [python3, /scripts/first.py]
+          env:
+            {{- include "ifx.tools.env" . | replace (include "ifx.url" .) (printf "%s://127.0.0.1:8086" (include "ifx.scheme" .)) | nindent 12 }}
+            - {name: RETENTION, value: {{ include "ifx.seconds" .Values.influxdb.retention | quote }}}
+          ports:
+            - {name: first, containerPort: 8087}
+          readinessProbe: {httpGet: {path: /, port: first}, periodSeconds: 2, timeoutSeconds: 5}
+          volumeMounts: {{- include "ifx.tools.mounts" . | nindent 12 }}
+      volumes:
+        {{- include "ifx.tools.volumes" . | nindent 8 }}
+        - {name: config, configMap: {name: {{ $full }}}}
+        - {name: tmp, emptyDir: {}}
+        {{- if .Values.tls.enabled }}
+        - {name: tls, secret: {secretName: {{ include "ifx.tlsSecret" . }}}}
+        {{- end }}
+        {{- if not .Values.persistence.data.enabled }}
+        - {name: data, emptyDir: {}}
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity: {{- toYaml . | nindent 8 }}
+      {{- end }}
+  {{- with .Values.persistence.data }}
+  {{- if .enabled }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        labels: {{- $sel | nindent 10 }}
+      spec:
+        accessModes: [{{ .accessMode }}]
+        {{- with .storageClass }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources: {requests: {storage: {{ .size }}}}
+  {{- end }}
+  {{- end }}

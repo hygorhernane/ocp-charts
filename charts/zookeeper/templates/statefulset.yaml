@@ -1,0 +1,151 @@
+{{- $full := include "common.names.fullname" . -}}{{- $port := include "zk.port" . | int -}}
+{{- $sel := include "common.labels.selector" (dict "context" $ "component" "server") -}}
+{{- $lab := include "common.labels.standard" (dict "context" $ "component" "server") -}}
+# The address for programs that take only one. Better give them all servers by name, see NOTES.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}
+  labels: {{- $lab | nindent 4 }}
+spec:
+  ports: [{name: client, port: {{ $port }}, targetPort: {{ $port }}, protocol: TCP}]
+  selector: {{- $sel | nindent 4 }}
+---
+# Gives every server a fixed name; also for servers that are not ready, because they must find each other to become ready.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "zk.headless" . }}
+  labels:
+    {{- $lab | nindent 4 }}
+    zookeeper-service: pods
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  ports:
+    - {name: client, port: {{ $port }}, targetPort: {{ $port }}}
+    - {name: metrics, port: 7000, targetPort: 7000}
+    {{- if .Values.backup.enabled }}
+    - {name: admin, port: 8080, targetPort: 8080}
+    {{- end }}
+    {{- if .Values.ha.enabled }}
+    - {name: quorum, port: 2888, targetPort: 2888}
+    - {name: election, port: 3888, targetPort: 3888}
+    {{- end }}
+  selector: {{- $sel | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $full }}
+  labels: {{- $lab | nindent 4 }}
+spec:
+  replicas: {{ include "zk.replicas" . }}
+  serviceName: {{ include "zk.headless" . }}
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels: {{- $sel | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- $lab | nindent 8 }}
+      annotations:
+        checksum/config: {{ printf "%s%s%s" (include "zk.config" .) (toJson .Values.auth.accounts) (printf "%s%s" (.Files.Get "files/scripts/start.sh") (.Files.Get "files/scripts/pem.sh")) | sha256sum }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- include "zk.pod" . | nindent 6 }}
+      terminationGracePeriodSeconds: 60
+      {{- if .Values.ha.enabled }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {{- $sel | nindent 14 }}
+      {{- end }}
+      containers:
+        - name: zookeeper
+          image: {{ include "common.images.image" (dict "image" .Values.image "context" $) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- include "common.security.container" . | nindent 10 }}
+          command: [bash, /scripts/start.sh]
+          env:
+            - {name: SUPER, valueFrom: {secretKeyRef: {name: {{ include "zk.secret" . }}, key: super-password}}}
+            - {name: AUTH, value: {{ .Values.auth.enabled | quote }}}
+            {{- if .Values.ha.enabled }}
+            - {name: PEERS, value: {{ include "zk.pods" . | quote }}}
+            {{- end }}
+          ports:
+            - {name: client, containerPort: {{ $port }}}
+            - {name: metrics, containerPort: 7000}
+            - {name: admin, containerPort: 8080}
+            {{- if .Values.ha.enabled }}
+            - {name: quorum, containerPort: 2888}
+            - {name: election, containerPort: 3888}
+            {{- end }}
+          # Ready: belongs to a working majority. An update waits for that before it goes on to the next server.
+          startupProbe: {exec: {command: [bash, /scripts/probe.sh, live]}, periodSeconds: 2, timeoutSeconds: 5, failureThreshold: 900}
+          readinessProbe: {exec: {command: [bash, /scripts/probe.sh, ready]}, periodSeconds: 5, timeoutSeconds: 6}
+          livenessProbe: {exec: {command: [bash, /scripts/probe.sh, live]}, periodSeconds: 20, timeoutSeconds: 10, failureThreshold: 6}
+          resources: {{- include "zk.resources" . | nindent 12 }}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+            - {name: tmp, mountPath: /tmp}
+            - {name: config, mountPath: /config, readOnly: true}
+            - {name: scripts, mountPath: /scripts, readOnly: true}
+            - {name: tls, mountPath: /tls, readOnly: true}
+            {{- if and .Values.auth.enabled .Values.auth.accounts }}
+            - {name: accounts, mountPath: /accounts, readOnly: true}
+            {{- end }}
+      volumes:
+        - {name: config, configMap: {name: {{ $full }}}}
+        - {name: scripts, configMap: {name: {{ $full }}-scripts}}
+        - {name: tls, secret: {secretName: {{ include "zk.tlsSecret" . }}}}
+        - {name: tmp, emptyDir: {medium: Memory, sizeLimit: 64Mi}}      # passwords and the key are written here, not to a disk
+        {{- if and .Values.auth.enabled .Values.auth.accounts }}
+        - name: accounts
+          projected:
+            sources:
+              {{- range .Values.auth.accounts }}
+              - secret: {name: {{ include "zk.account" (list $ .) }}, items: [{key: password, path: {{ .name }}/password}]}
+              {{- end }}
+        {{- end }}
+        {{- if not .Values.persistence.data.enabled }}
+        - {name: data, emptyDir: {}}
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity: {{- toYaml . | nindent 8 }}
+      {{- end }}
+  {{- with .Values.persistence.data }}
+  {{- if .enabled }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        labels: {{- $sel | nindent 10 }}
+      spec:
+        accessModes: [{{ .accessMode }}]
+        {{- with .storageClass }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources: {requests: {storage: {{ .size }}}}
+  {{- end }}
+  {{- end }}
+{{- if .Values.ha.enabled }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $full }}
+  labels: {{- $lab | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {{- $sel | nindent 6 }}
+{{- end }}

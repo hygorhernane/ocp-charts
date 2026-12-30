@@ -1,0 +1,68 @@
+{{- $full := include "common.names.fullname" . -}}{{- $x := .Values.exposure -}}{{- $type := include "common.exposure.type" . -}}{{- $labels := include "common.labels.standard" (dict "context" $ "component" "server") -}}
+{{- $closed := and (ne $type "none") .Values.monitoring.serviceMonitor.enabled -}}
+{{- if eq $type "route" }}
+{{- $term := ternary "reencrypt" "edge" .Values.tls.enabled }}
+{{- if and .Values.tls.enabled (not .Values.tls.existingSecret) }}{{ include "ifx.tls" . }}{{ end }}
+{{- $paths := dict "" $full }}{{ if $closed }}{{ $_ := set $paths "/metrics" (printf "%s-closed" $full) }}{{ end }}
+{{- range $path, $svc := $paths }}
+---
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: {{ $svc }}
+  labels: {{- $labels | nindent 4 }}
+  annotations: {{- toYaml (merge (deepCopy $x.annotations) (dict "haproxy.router.openshift.io/timeout" "10m" "haproxy.router.openshift.io/hsts_header" "max-age=31536000")) | nindent 4 }}
+spec:
+  host: {{ $x.host }}
+  {{- with $path }}
+  path: {{ . }}      # the numbers for Prometheus have no password: from outside, nobody answers here
+  {{- end }}
+  to: {kind: Service, name: {{ $svc }}}
+  port: {targetPort: http}
+  tls:
+    termination: {{ $term }}
+    insecureEdgeTerminationPolicy: Redirect
+    {{- if $.Values.tls.enabled }}
+    destinationCACertificate: {{ ternary $x.tls.destinationCA (ternary ($.Values.tls.made | default dict).Ca "" (hasKey $.Values.tls "made") | b64dec) (ne $.Values.tls.existingSecret "") | quote }}
+    {{- end }}
+{{- end }}
+{{- else if eq $type "ingress" }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $full }}
+  labels: {{- $labels | nindent 4 }}
+  {{- with $x.annotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with $x.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  tls:
+    - hosts: [{{ $x.host | quote }}]
+      {{- with $x.ingress.tlsSecretName }}
+      secretName: {{ . }}
+      {{- end }}
+  rules:
+    - host: {{ $x.host | quote }}
+      http:
+        paths:
+          {{- if $closed }}      # the numbers for Prometheus have no password: from outside, nobody answers here
+          - {path: /metrics, pathType: Prefix, backend: {service: {name: {{ $full }}-closed, port: {name: http}}}}
+          {{- end }}
+          - {path: /, pathType: Prefix, backend: {service: {name: {{ $full }}, port: {name: http}}}}
+{{- end }}
+{{- if $closed }}
+---
+# Leads to no pod, on purpose.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}-closed
+  labels: {{- $labels | nindent 4 }}
+spec:
+  ports: [{name: http, port: 8086, targetPort: 8086, protocol: TCP}]
+  selector:
+    {{- include "common.labels.selector" (dict "context" $ "component" "nobody") | nindent 4 }}
+{{- end }}

@@ -1,0 +1,131 @@
+## Option names follow CONVENTIONS.md at the repository root.
+
+global:
+  imageRegistry: ""
+  imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+commonLabels: {}
+
+image:
+  registry: quay.io
+  repository: hygorhernane/influxdb
+  tag: "2.10.3-2"
+  digest: ""                     # pin in production; wins over tag
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+## small, medium or large: memory and processors, and how much of it the questions may use. Explicit resources win.
+size: small
+resources: {}
+
+demo:
+  enabled: false                 # a week of weather from three stations and a page with graphs; as secure as without it
+
+influxdb:
+  ## Made at the first start, before the Service leads anybody here. Later changes of these four have no effect.
+  organization: main
+  bucket: main
+  retention: "0"                 # how long the first bucket keeps its data: 30d, 12h, 52w; 0 is forever
+  adminUser: admin
+  ## Secret with the keys admin-password (8 to 72 characters, of three kinds) and admin-token (may do everything). Empty: generated and kept.
+  existingSecret: ""
+  ## More buckets. A Job makes them, and keeps retention and description as they are here. It never deletes one.
+  ## [{name: machines, retention: 90d, description: "Halls 1 to 3"}]
+  buckets: []
+  ## Accounts with name and password for programs that speak the older way, InfluxQL and /write: Telegraf, Grafana, Home Assistant.
+  ## The Secret has the key password: at least 8 characters, of three kinds (large, small, digits, signs). Accounts that are taken off this list are deleted.
+  ## [{name: telegraf, existingSecret: telegraf-influxdb, write: [machines], read: []}]
+  accounts: []
+  sessionMinutes: 60             # how long a sign-in on the web page lasts without a click
+  hardening: true                # Flux scripts may not call private addresses. false: they may, for example an alert receiver in the cluster
+  config: {}                     # any other setting by its own name, for example {storage-wal-fsync-delay: 100ms}
+
+tls:
+  enabled: false                 # InfluxDB itself speaks HTTPS
+  ## Secret with tls.crt, tls.key and ca.crt (cert-manager makes one). Empty: the chart makes its own.
+  existingSecret: ""
+  extraHosts: []                 # further names for the chart's own certificate
+
+persistence:
+  data:
+    enabled: true                # false: everything is gone after a restart
+    storageClass: ""             # fast block storage, never a shared file system
+    accessMode: ReadWriteOnce
+    size: 10Gi
+  backup:                        # only with backup.enabled
+    enabled: true                # false: backups are only in the bucket of objectStorage
+    storageClass: ""
+    accessMode: ReadWriteOnce
+    size: 10Gi
+
+backup:
+  enabled: false                 # everything, by a schedule, with InfluxDB's own tool, while the database runs. Also makes the CronJob for restoring, which never runs by itself
+  schedule: "20 2 * * *"
+  keep: 7                        # older ones are deleted
+  restore: latest                # what the restore Job takes: latest, or the name of a backup such as 2027-01-31T022000Z
+
+objectStorage:                   # a copy of every backup in a bucket (S3)
+  enabled: false
+  endpoint: ""                   # empty: Amazon
+  region: us-east-1
+  bucket: ""
+  prefix: ""                     # folder; empty: <namespace>/<name>
+  existingSecret: ""
+  accessKeyKey: AWS_ACCESS_KEY_ID          # the names of the keys inside the Secret
+  secretKeyKey: AWS_SECRET_ACCESS_KEY
+
+## Certificate authorities of your own for the bucket, besides the public ones.
+trustedCA:
+  existingConfigMap: ""          # keys that end in .crt or .pem
+
+exposure:                        # a public address for the web page and the API
+  type: none                     # auto: route on OpenShift, ingress elsewhere
+  host: ""
+  annotations: {}
+  tls:
+    enabled: true
+    destinationCA: ""            # with tls.existingSecret on OpenShift: the authority of that certificate (PEM), for the router
+  ingress:
+    className: ""
+    tlsSecretName: ""
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+## restricted-v2 compatible; leave the IDs empty on OpenShift. Plain Kubernetes: fsGroup: 1001.
+podSecurityContext: {}
+containerSecurityContext:
+  readOnlyRootFilesystem: true
+
+networkPolicy:
+  enabled: true
+  ## Who may connect. Empty: every pod of the same namespace. Entries as in a NetworkPolicy, for example
+  ## [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: factory}}}]
+  from: []
+
+monitoring:
+  serviceMonitor:
+    enabled: false               # needs the Prometheus Operator. InfluxDB then shows its own numbers under /metrics, without a password
+    interval: 30s
+  rules:
+    enabled: false               # alerts: down, numbers missing, errors, refused writes, full volume or memory, tasks and backups that fail
+  dashboards:
+    enabled: false               # a Grafana dashboard in a ConfigMap, found by its label
+    labels: {grafana_dashboard: "1"}
+
+tools:                           # Python for the first setup, buckets, demo, backup and helm test
+  image:
+    registry: registry.access.redhat.com
+    repository: hi/python
+    tag: "3.13"
+    digest: ""
+    pullPolicy: IfNotPresent
+
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

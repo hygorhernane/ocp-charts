@@ -1,0 +1,93 @@
+{{- $full := include "common.names.fullname" . -}}
+{{- if .Values.monitoring.serviceMonitor.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "server") | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "common.labels.selector" (dict "context" $ "component" "server") | nindent 6 }}
+      influxdb-service: main
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: {{ .Values.monitoring.serviceMonitor.interval }}
+      {{- if .Values.tls.enabled }}
+      scheme: https
+      tlsConfig:
+        ca: {secret: {name: {{ include "ifx.tlsSecret" . }}, key: ca.crt}}
+        serverName: {{ $full }}.{{ .Release.Namespace }}.svc
+      {{- end }}
+{{- end }}
+{{- if .Values.monitoring.rules.enabled }}
+{{- $s := printf "namespace=%q,service=%q" .Release.Namespace $full }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "server") | nindent 4 }}
+spec:
+  groups:
+    - name: {{ $full }}
+      rules:
+        - alert: InfluxDBDown
+          expr: {{ printf "kube_statefulset_status_replicas_ready{namespace=%q,statefulset=%q} < 1" .Release.Namespace $full | quote }}
+          for: 3m
+          labels: {severity: critical}
+          annotations: {summary: "InfluxDB {{ $full }} is not running"}
+        - alert: InfluxDBNumbersMissing
+          expr: {{ printf "sum(up{%s}) == 0 or absent(up{%s})" $s $s | quote }}
+          for: 10m
+          labels: {severity: warning}
+          annotations: {summary: "InfluxDB {{ $full }}: its numbers cannot be read, so the other alerts are blind"}
+        - alert: InfluxDBManyErrors
+          expr: {{ printf "sum(rate(http_api_requests_total{%s,status=\"5XX\"}[5m])) > 0.05 * sum(rate(http_api_requests_total{%s}[5m]))" $s $s | quote }}
+          for: 10m
+          labels: {severity: warning}
+          annotations: {summary: "InfluxDB {{ $full }}: more than 5% of the answers are errors of the server"}
+        - alert: InfluxDBWritesRefused
+          expr: {{ printf "sum(rate(http_write_request_count{%s,status!=\"204\"}[5m])) > 0.05 * sum(rate(http_write_request_count{%s}[5m]))" $s $s | quote }}
+          for: 10m
+          labels: {severity: warning}
+          annotations: {summary: "InfluxDB {{ $full }}: more than 5% of the writes are refused, so values are being lost. The answer says why; often a field changed its type"}
+        - alert: InfluxDBTasksFail
+          expr: {{ printf "sum(increase(task_executor_total_runs_complete{%s,status=\"failed\"}[30m])) > 0" $s | quote }}
+          labels: {severity: warning}
+          annotations: {summary: "InfluxDB {{ $full }}: a task failed in the last 30 minutes; the page Tasks shows which one"}
+        - alert: InfluxDBMemoryAlmostFull
+          expr: {{ printf "max(container_memory_working_set_bytes{namespace=%q,pod=\"%s-0\",container=\"influxdb\"}) / max(kube_pod_container_resource_limits{namespace=%q,pod=\"%s-0\",container=\"influxdb\",resource=\"memory\"}) > 0.9" .Release.Namespace $full .Release.Namespace $full | quote }}
+          for: 10m
+          labels: {severity: warning}
+          annotations: {summary: "InfluxDB {{ $full }} uses more than 90% of its memory. When it is full, the server is stopped"}
+        {{- range $name, $on := dict "data" .Values.persistence.data.enabled "backup" (and .Values.backup.enabled .Values.persistence.backup.enabled) }}
+        {{- if $on }}
+        {{- $claim := ternary (printf "data-%s-0" $full) (printf "%s-backup" $full) (eq $name "data") }}
+        - alert: InfluxDB{{ $name | title }}VolumeAlmostFull
+          expr: {{ printf "kubelet_volume_stats_available_bytes{namespace=%q,persistentvolumeclaim=%q} / kubelet_volume_stats_capacity_bytes < 0.15" $.Release.Namespace $claim | quote }}
+          for: {{ ternary "10m" "0s" (eq $name "data") }}
+          labels: {severity: warning}
+          annotations: {summary: "InfluxDB {{ $full }}: less than 15% of the volume {{ $claim }} is free"}
+        {{- end }}
+        {{- end }}
+        {{- if .Values.backup.enabled }}
+        - alert: InfluxDBBackupFailed
+          expr: {{ printf "max by (job_name) (kube_job_status_failed{namespace=%q,job_name=~\"%s-backup-.+\"}) > 0" .Release.Namespace ($full | trunc 45 | trimSuffix "-") | quote }}
+          labels: {severity: warning}
+          annotations: {summary: "InfluxDB {{ $full }}: the backup {{ "{{ $labels.job_name }}" }} failed"}
+        {{- end }}
+{{- end }}
+{{- if .Values.monitoring.dashboards.enabled }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-dashboard
+  labels:
+    {{- include "common.labels.standard" (dict "context" $ "component" "server") | nindent 4 }}
+    {{- toYaml .Values.monitoring.dashboards.labels | nindent 4 }}
+data:
+  {{ $full }}.json: {{ .Files.Get "files/dashboard.json" | toJson }}
+{{- end }}

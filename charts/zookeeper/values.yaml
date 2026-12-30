@@ -1,0 +1,124 @@
+## Option names follow CONVENTIONS.md at the repository root.
+
+global:
+  imageRegistry: ""
+  imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+commonLabels: {}
+
+image:
+  registry: quay.io
+  repository: hygorhernane/zookeeper
+  tag: "3.9.7-1"
+  digest: ""                     # pin in production; wins over tag
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+## small, medium or large: memory and processors; explicit resources win. Java uses 60% of the memory limit.
+size: small
+resources: {}
+
+demo:
+  enabled: false                 # a few example entries under /demo; as secure as without it
+
+ha:
+  enabled: false                 # several servers. Decide before the first installation: see "One server or three" in the README
+  replicas: 3                    # 3, 5 or 7: more than half of them must run
+
+zookeeper:
+  maxClientConnections: 60       # for each client address; 0: no limit
+  config: {}                     # any other setting of zoo.cfg, for example {tickTime: 3000, autopurge.snapRetainCount: 5}
+  ## A server without data waits for the others, so that an emptied volume can never win against the data. May servers begin with
+  ## nothing when none has data? auto: at "helm install" only. true: when the data of all is lost, for one start. false: never;
+  ## for Argo CD after the first sync.
+  allowEmptyStart: auto
+
+auth:
+  enabled: true                  # programs sign in with name and password (SASL, DIGEST-MD5). See tls.verifyClients for certificates instead
+  ## Secret with the key super-password: the administrator, for backups and kubectl exec. Empty: generated and kept.
+  existingSecret: ""
+  ## One for each program. Without existingSecret the chart makes the Secret <release>-zookeeper-<name>, with the keys username, password and
+  ## jaas.conf, which Java programs read. Your own Secret has the key password.
+  ## [{name: solr}, {name: hbase, existingSecret: hbase-zookeeper}]
+  accounts:
+    - {name: client}
+
+tls:
+  enabled: false                 # clients connect encrypted, to port 2281, and port 2181 is closed. Between the servers it is always on
+  ## Secret with tls.crt, tls.key and ca.crt (cert-manager makes one, for server and client use). Empty: the chart makes its own.
+  existingSecret: ""
+  extraHosts: []                 # further names for the chart's own certificate
+  verifyClients: false           # clients must show a certificate of the same authority
+
+persistence:
+  data:
+    enabled: true                # false: everything is gone after a restart (not with ha.enabled)
+    storageClass: ""             # block storage. ZooKeeper waits for the disk at every change
+    accessMode: ReadWriteOnce
+    size: 5Gi
+  backup:                        # only with backup.enabled
+    enabled: true                # false: backups are only in the bucket of objectStorage
+    storageClass: ""
+    accessMode: ReadWriteOnce
+    size: 2Gi
+
+backup:
+  enabled: false                 # everything, by a schedule, while the servers run. Also makes the CronJob for restoring, which never runs by itself
+  schedule: "40 * * * *"
+  keep: 48                       # older ones are deleted
+  restore: latest                # what the restore Job takes: latest, or the name of a backup such as 2027-01-31T024000Z
+
+objectStorage:                   # a copy of every backup in a bucket (S3)
+  enabled: false
+  endpoint: ""                   # empty: Amazon
+  region: us-east-1
+  bucket: ""
+  prefix: ""                     # folder; empty: <namespace>/<name>
+  existingSecret: ""
+  accessKeyKey: AWS_ACCESS_KEY_ID          # the names of the keys inside the Secret
+  secretKeyKey: AWS_SECRET_ACCESS_KEY
+
+## Certificate authorities of your own for the bucket, besides the public ones.
+trustedCA:
+  existingConfigMap: ""          # keys that end in .crt or .pem
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+## restricted-v2 compatible; leave the IDs empty on OpenShift. Plain Kubernetes: fsGroup: 1001.
+podSecurityContext: {}
+containerSecurityContext:
+  readOnlyRootFilesystem: true
+
+networkPolicy:
+  enabled: true
+  ## Who may connect. Empty: every pod of the same namespace. Entries as in a NetworkPolicy, for example
+  ## [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: search}}}]
+  from: []
+
+monitoring:
+  serviceMonitor:
+    enabled: false               # needs the Prometheus Operator
+    interval: 30s
+  rules:
+    enabled: false               # alerts: no majority, a server missing or behind, slow disk, many waiting requests, full volume, backup failed
+  dashboards:
+    enabled: false               # a Grafana dashboard in a ConfigMap, found by its label
+    labels: {grafana_dashboard: "1"}
+
+tools:                           # Python for backup and restore
+  image:
+    registry: registry.access.redhat.com
+    repository: hi/python
+    tag: "3.13"
+    digest: ""
+    pullPolicy: IfNotPresent
+
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

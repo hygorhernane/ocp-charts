@@ -1,0 +1,105 @@
+{{- $full := include "common.names.fullname" . -}}
+{{- if .Values.monitoring.serviceMonitor.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "server") | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "common.labels.selector" (dict "context" $ "component" "server") | nindent 6 }}
+      zookeeper-service: pods
+  endpoints:
+    - port: metrics
+      path: /metrics
+      interval: {{ .Values.monitoring.serviceMonitor.interval }}
+{{- end }}
+{{- if .Values.monitoring.rules.enabled }}
+{{- $s := printf "namespace=%q,service=%q" .Release.Namespace (include "zk.headless" .) }}
+{{- $n := int (include "zk.replicas" .) }}
+{{- $ready := printf "kube_statefulset_status_replicas_ready{namespace=%q,statefulset=%q}" .Release.Namespace $full }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "server") | nindent 4 }}
+spec:
+  groups:
+    - name: {{ $full }}
+      rules:
+        # A server counts as ready only while it belongs to a working majority.
+        - alert: ZooKeeperDown
+          expr: {{ printf "%s < %d" $ready (add1 (div $n 2)) | quote }}
+          for: 2m
+          labels: {severity: critical}
+          annotations: {summary: "ZooKeeper {{ $full }} does not work{{ if gt $n 1 }}: fewer than {{ add1 (div $n 2) }} of {{ $n }} servers run{{ end }}"}
+        {{- if gt $n 1 }}
+        - alert: ZooKeeperServerMissing
+          expr: {{ printf "%s < %d" $ready $n | quote }}
+          for: 10m
+          labels: {severity: warning}
+          annotations: {summary: "ZooKeeper {{ $full }}: a server is missing. It still works, but with less in reserve"}
+        - alert: ZooKeeperServerBehind
+          expr: {{ printf "max(synced_followers{%s}) < %d and on() %s == %d" $s (sub $n 1) $ready $n | quote }}
+          for: 10m
+          labels: {severity: warning}
+          annotations: {summary: "ZooKeeper {{ $full }}: a server runs but does not keep up with the leader"}
+        {{- end }}
+        - alert: ZooKeeperNumbersMissing
+          expr: {{ printf "count(up{%s} == 1) < %d or absent(up{%s})" $s $n $s | quote }}
+          for: 10m
+          labels: {severity: warning}
+          annotations: {summary: "ZooKeeper {{ $full }}: the numbers of a server cannot be read, so the other alerts are partly blind"}
+        - alert: ZooKeeperDiskSlow
+          expr: {{ printf "max by (pod) (rate(fsynctime_sum{%s}[5m]) / (rate(fsynctime_count{%s}[5m]) > 0)) > 100" $s $s | quote }}
+          for: 10m
+          labels: {severity: warning}
+          annotations: {summary: "ZooKeeper {{ "{{ $labels.pod }}" }}: the disk needs more than 100 ms for each change. Programs wait for it, and servers can lose touch with each other"}
+        - alert: ZooKeeperRequestsWait
+          expr: {{ printf "max by (pod) (outstanding_requests{%s}) > 100" $s | quote }}
+          for: 5m
+          labels: {severity: warning}
+          annotations: {summary: "ZooKeeper {{ "{{ $labels.pod }}" }}: more than 100 requests are waiting"}
+        - alert: ZooKeeperElectionsOften
+          expr: {{ printf "max by (pod) (increase(looking_count{%s}[30m])) > 5" $s | quote }}
+          labels: {severity: warning}
+          annotations: {summary: "ZooKeeper {{ "{{ $labels.pod }}" }} lost the others more than 5 times in 30 minutes: look at the network, the disk and the memory"}
+        - alert: ZooKeeperMemoryAlmostFull
+          expr: {{ printf "max by (pod) (jvm_memory_pool_bytes_used{%s,pool=~\".*(Old|Tenured).*\"} / (jvm_memory_pool_bytes_max{%s,pool=~\".*(Old|Tenured).*\"} > 0)) > 0.9" $s $s | quote }}
+          for: 10m
+          labels: {severity: warning}
+          annotations: {summary: "ZooKeeper {{ "{{ $labels.pod }}" }}: more than 90% of Java's memory is used. All entries must fit in memory"}
+        {{- if .Values.persistence.data.enabled }}
+        - alert: ZooKeeperDataVolumeAlmostFull
+          expr: {{ printf "kubelet_volume_stats_available_bytes{namespace=%q,persistentvolumeclaim=~\"data-%s-[0-9]+\"} / kubelet_volume_stats_capacity_bytes < 0.15" .Release.Namespace $full | quote }}
+          for: 10m
+          labels: {severity: critical}
+          annotations: {summary: "ZooKeeper: less than 15% of the volume {{ "{{ $labels.persistentvolumeclaim }}" }} is free. When it is full, the server stops"}
+        {{- end }}
+        {{- if and .Values.backup.enabled .Values.persistence.backup.enabled }}
+        - alert: ZooKeeperBackupVolumeAlmostFull
+          expr: {{ printf "kubelet_volume_stats_available_bytes{namespace=%q,persistentvolumeclaim=\"%s-backup\"} / kubelet_volume_stats_capacity_bytes < 0.15" .Release.Namespace $full | quote }}
+          labels: {severity: warning}
+          annotations: {summary: "ZooKeeper {{ $full }}: less than 15% of the backup volume is free"}
+        {{- end }}
+        {{- if .Values.backup.enabled }}
+        - alert: ZooKeeperBackupFailed
+          expr: {{ printf "max by (job_name) (kube_job_status_failed{namespace=%q,job_name=~\"%s-backup-.+\"}) > 0" .Release.Namespace ($full | trunc 44 | trimSuffix "-") | quote }}
+          labels: {severity: warning}
+          annotations: {summary: "ZooKeeper {{ $full }}: the backup {{ "{{ $labels.job_name }}" }} failed"}
+        {{- end }}
+{{- end }}
+{{- if .Values.monitoring.dashboards.enabled }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-dashboard
+  labels:
+    {{- include "common.labels.standard" (dict "context" $ "component" "server") | nindent 4 }}
+    {{- toYaml .Values.monitoring.dashboards.labels | nindent 4 }}
+data:
+  {{ $full }}.json: {{ .Files.Get "files/dashboard.json" | toJson }}
+{{- end }}

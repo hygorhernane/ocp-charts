@@ -1,0 +1,102 @@
+{{- include "zk.validate" . -}}
+{{- $full := include "common.names.fullname" . -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $) | nindent 4 }}
+data:
+  zoo.cfg: |
+    {{- include "zk.config" . | nindent 4 }}
+  # Only then may servers without data begin with nothing. Waiting servers see a change within two minutes, without a restart.
+  first-installation: {{ ternary .Release.IsInstall .Values.zookeeper.allowEmptyStart (eq (toString .Values.zookeeper.allowEmptyStart) "auto") | quote }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-scripts
+  labels: {{- include "common.labels.standard" (dict "context" $) | nindent 4 }}
+data:
+  {{- (.Files.Glob "files/scripts/*").AsConfig | nindent 2 }}
+{{- if not .Values.auth.existingSecret }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $) | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+type: Opaque
+data:
+  super-password: {{ include "common.secrets.password" (dict "secret" $full "key" "super-password" "length" 40 "context" $) }}
+{{- end }}
+{{- if .Values.auth.enabled }}
+{{- range $a := .Values.auth.accounts }}
+{{- if not $a.existingSecret }}
+{{- $name := include "zk.account" (list $ $a) }}
+{{- $pw := include "common.secrets.password" (dict "secret" $name "key" "password" "length" 32 "context" $) }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $name }}
+  labels: {{- include "common.labels.standard" (dict "context" $) | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep   # the programs that use it keep working when the release is installed again
+type: Opaque
+data:
+  username: {{ $a.name | b64enc }}
+  password: {{ $pw }}
+  jaas.conf: {{ printf "Client {\n  org.apache.zookeeper.server.auth.DigestLoginModule required username=%q password=%q;\n};\n" $a.name ($pw | b64dec) | b64enc }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- if not .Values.tls.existingSecret }}
+{{- $name := include "zk.tlsSecret" . }}
+{{- $old := lookup "v1" "Secret" .Release.Namespace $name }}
+{{- $hosts := list "localhost" $full }}
+{{- range $s := list $full (printf "*.%s" (include "zk.headless" .)) }}
+{{- $hosts = concat $hosts (list (printf "%s.%s" $s $.Release.Namespace) (printf "%s.%s.svc" $s $.Release.Namespace) (printf "%s.%s.svc.cluster.local" $s $.Release.Namespace)) }}
+{{- end }}
+{{- $hosts = concat $hosts .Values.tls.extraHosts }}
+{{- $sum := $hosts | join "," | sha256sum | trunc 16 }}
+{{- /* The authority goes on when only the names change: servers that restart one by one must still trust each other. No pod gets its key. */}}
+{{- $caName := printf "%s-ca" $full }}
+{{- $oldCa := lookup "v1" "Secret" .Release.Namespace $caName }}
+{{- $ca := dict }}
+{{- if and $oldCa $oldCa.data }}{{ $ca = buildCustomCert (index $oldCa.data "tls.crt") (index $oldCa.data "tls.key") }}{{ else }}{{ $ca = genCA (trunc 60 $caName) 3650 }}{{ end }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $caName }}
+  labels: {{- include "common.labels.standard" (dict "context" $) | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+type: kubernetes.io/tls
+data:
+  tls.crt: {{ $ca.Cert | b64enc }}
+  tls.key: {{ $ca.Key | b64enc }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $name }}
+  labels: {{- include "common.labels.standard" (dict "context" $) | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+    zookeeper/hosts: {{ $sum | quote }}
+type: kubernetes.io/tls
+data:
+  {{- if and $old $old.data (eq (dig "metadata" "annotations" "zookeeper/hosts" "" $old) $sum) (eq (index $old.data "ca.crt") ($ca.Cert | b64enc)) }}
+  ca.crt: {{ index $old.data "ca.crt" }}
+  tls.crt: {{ index $old.data "tls.crt" }}
+  tls.key: {{ index $old.data "tls.key" }}
+  {{- else }}
+  {{- $crt := genSignedCert ($full | trunc 63) (list "127.0.0.1") $hosts 3650 $ca }}
+  ca.crt: {{ $ca.Cert | b64enc }}
+  tls.crt: {{ $crt.Cert | b64enc }}
+  tls.key: {{ $crt.Key | b64enc }}
+  {{- end }}
+{{- end }}

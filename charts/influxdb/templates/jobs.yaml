@@ -1,0 +1,127 @@
+{{- $full := include "common.names.fullname" . -}}
+{{- /* The names carry a hash of everything a Job runs with: a Job cannot be changed, only replaced. */}}
+{{- $base := printf "%s%s%s%s%s" (include "ifx.tools.pod" .) (include "ifx.tools.container" .) (include "ifx.tools.env" .) (include "ifx.tools.volumes" .) (.Files.Get "files/scripts/ifx.py") }}
+{{- $jobs := dict }}
+{{- if .Values.demo.enabled }}{{ $_ := set $jobs "demo" (.Files.Get "files/scripts/demo.py") }}{{ end }}
+{{- if or .Values.influxdb.buckets .Values.influxdb.accounts }}{{ $_ := set $jobs "apply" (printf "%s%s%s" (.Files.Get "files/scripts/apply.py") (include "ifx.wanted" .) (toJson .Values.influxdb.accounts)) }}{{ end }}
+{{- range $name, $what := $jobs }}
+{{- $labels := include "common.labels.standard" (dict "context" $ "component" $name) }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $full | trunc 48 | trimSuffix "-" }}-{{ $name }}-{{ printf "%s%s%s" $base $labels $what | sha256sum | trunc 8 }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  backoffLimit: 5
+  template:
+    metadata:
+      labels: {{- $labels | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      {{- include "ifx.tools.pod" $ | nindent 6 }}
+      containers:
+        - name: {{ $name }}
+          {{- include "ifx.tools.container" $ | nindent 10 }}
+          command: [python3, /scripts/{{ $name }}.py]
+          env: {{- include "ifx.tools.env" $ | nindent 12 }}
+          volumeMounts:
+            {{- include "ifx.tools.mounts" $ | nindent 12 }}
+            {{- if eq $name "apply" }}
+            - {name: wanted, mountPath: /wanted, readOnly: true}
+            {{- range $.Values.influxdb.accounts }}
+            - {name: account-{{ .name | lower | replace "_" "-" | replace "." "-" }}, mountPath: /accounts/{{ .name }}, readOnly: true}
+            {{- end }}
+            {{- end }}
+      volumes:
+        {{- include "ifx.tools.volumes" $ | nindent 8 }}
+        {{- if eq $name "apply" }}
+        - {name: wanted, configMap: {name: {{ $full }}-wanted}}
+        {{- range $.Values.influxdb.accounts }}
+        - {name: account-{{ .name | lower | replace "_" "-" | replace "." "-" }}, secret: {secretName: {{ .existingSecret }}, items: [{key: password, path: password}]}}
+        {{- end }}
+        {{- end }}
+{{- end }}
+{{- if .Values.backup.enabled }}
+{{- $labels := include "common.labels.standard" (dict "context" $ "component" "backup") }}
+{{- $o := .Values.objectStorage }}{{- $vol := .Values.persistence.backup }}
+{{- range $what := list "backup" "restore" }}
+{{- $isBackup := eq $what "backup" }}
+---
+{{- if not $isBackup }}
+# Never runs by itself: kubectl create job <name> --from=cronjob/{{ $full | trunc 45 | trimSuffix "-" }}-restore
+{{- end }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $full | trunc 45 | trimSuffix "-" }}-{{ $what }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  schedule: {{ $.Values.backup.schedule | quote }}
+  suspend: {{ not $isBackup }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    metadata:
+      labels: {{- $labels | nindent 8 }}
+    spec:
+      backoffLimit: {{ ternary 3 0 $isBackup }}
+      template:
+        metadata:
+          labels: {{- $labels | nindent 12 }}
+        spec:
+          restartPolicy: Never
+          {{- include "ifx.tools.pod" $ | nindent 10 }}
+          initContainers:
+            - name: {{ ternary "clean" "fetch" $isBackup }}
+              command: [python3, /scripts/backup.py, {{ ternary "clean" "fetch" $isBackup }}]
+              {{- include "ifx.backup.python" $ | nindent 14 }}
+            {{- if $isBackup }}
+            - name: backup
+              command: [/usr/local/bin/influx, backup, /backup/new]
+              {{- include "ifx.backup.influx" $ | nindent 14 }}
+            {{- end }}
+          containers:
+            {{- if $isBackup }}
+            - name: keep
+              command: [python3, /scripts/backup.py, keep]
+              {{- include "ifx.backup.python" $ | nindent 14 }}
+            {{- else }}
+            # Replaces everything, also users and tokens, by what the backup has.
+            - name: restore
+              command: [/usr/local/bin/influx, restore, --full, /backup/restore/]
+              {{- include "ifx.backup.influx" $ | nindent 14 }}
+            {{- end }}
+          volumes:
+            - {name: scripts, configMap: {name: {{ $full }}-scripts}}
+            - {name: tmp, emptyDir: {}}
+            {{- if $.Values.tls.enabled }}
+            - {name: ca, secret: {secretName: {{ include "ifx.tlsSecret" $ }}, items: [{key: ca.crt, path: ca.crt}]}}
+            {{- end }}
+            {{- with $.Values.trustedCA.existingConfigMap }}
+            - {name: company-ca, configMap: {name: {{ . }}}}
+            {{- end }}
+            {{- if $vol.enabled }}
+            - {name: backup, persistentVolumeClaim: {claimName: {{ $full }}-backup}}
+            {{- else }}
+            - {name: backup, emptyDir: {}}
+            {{- end }}
+{{- end }}
+{{- if $vol.enabled }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $full }}-backup
+  labels: {{- $labels | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: [{{ $vol.accessMode }}]
+  {{- with $vol.storageClass }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources: {requests: {storage: {{ $vol.size }}}}
+{{- end }}
+{{- end }}

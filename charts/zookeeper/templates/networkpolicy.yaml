@@ -1,0 +1,41 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- $server := include "common.labels.selector" (dict "context" $ "component" "server") }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "common.names.fullname" . }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "server") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- $server | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    # Numbers, not port names: with a name, OpenShift 5.0's network let other ports of the pod through.
+    - from:
+        {{- if .Values.networkPolicy.from }}
+        {{- toYaml .Values.networkPolicy.from | nindent 8 }}
+        - podSelector:
+            matchLabels: {{- include "common.labels.selector" (dict "context" $) | nindent 14 }}
+        {{- else }}
+        - podSelector: {}
+        {{- end }}
+      ports: [{port: {{ include "zk.port" . }}, protocol: TCP}]
+    {{- if .Values.ha.enabled }}
+    # Between the servers; 7000 tells a server without data whether the others work.
+    - from:
+        - podSelector:
+            matchLabels: {{- $server | nindent 14 }}
+      ports: [{port: 2888, protocol: TCP}, {port: 3888, protocol: TCP}, {port: 7000, protocol: TCP}]
+    {{- end }}
+    {{- if .Values.backup.enabled }}
+    # The administration port hands out all data: only for the backup, and only with a certificate.
+    - from:
+        - podSelector:
+            matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "backup") | nindent 14 }}
+      ports: [{port: 8080, protocol: TCP}]
+    {{- end }}
+    {{- if .Values.monitoring.serviceMonitor.enabled }}
+    - {{ if eq (include "common.capabilities.isOpenShift" .) "true" }}from: [{namespaceSelector: {matchLabels: {network.openshift.io/policy-group: monitoring}}}]
+      {{ end }}ports: [{port: 7000, protocol: TCP}]      # for Prometheus: numbers, no contents
+    {{- end }}
+{{- end }}
