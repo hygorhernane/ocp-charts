@@ -8,6 +8,9 @@ metadata:
 data:
   site.json: |
     {{- include "plone.site" . | nindent 4 }}
+  {{- if .Values.demo.enabled }}
+  demo.json: {{ .Files.Get (printf "files/demo/%s.json" (ternary "pt" "en" (hasPrefix "pt" .Values.plone.language))) | toJson }}
+  {{- end }}
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -23,4 +26,4 @@ kind: ConfigMap
 metadata:
   name: {{ $full }}-scripts
   labels: {{- $l | nindent 4 }}
-data: {{- (.Files.Glob "files/scripts/*.py").AsConfig | nindent 2 }}
+data: {{- (.Files.Glob "files/scripts/*").AsConfig | nindent 2 }}

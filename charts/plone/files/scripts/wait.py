@@ -16,7 +16,7 @@ while not lib.stopping:
         if not s['running'] and s['fits'] and lib.number(lib.VERSION) < lib.number(s['version']):
             lib.say(f"the database belongs to Plone {s['version']}, newer than this image")
             sys.exit(1)
-        now = 'waiting for the setup Job'
+        now = 'waiting for the restore Job; if it failed, run it again' if s['restoring'] else 'waiting for the setup Job'
     except lib.psycopg2.Error as error:
         c, now = None, f'waiting for the database: {error}'.strip()
     if now != told:

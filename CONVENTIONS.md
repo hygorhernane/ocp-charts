@@ -126,7 +126,41 @@
 | `tls.verifyClients` | Clients need a certificate of their own |
 | `snapshots.volume.*`, `snapshots.s3.*` | For databases that make their own backup files: where those go. `backup.keep` counts files where the program has no notion of days |
 | `ha.copies` | How many servers keep each part of the data, for programs that spread it |
+| `backup.resources` | Processor and memory of the backup and restore Jobs |
 | `backup.keep`, `backup.restore` | How many backups stay; what the suspended CronJob `<name>-restore` takes: `latest` or the name of one |
+| `phpmyadmin.allowRoot`, `phpmyadmin.allowedNetworks`, `phpmyadmin.anyServerPattern`, `phpmyadmin.sessionMinutes` | Who may sign in with which account, from where, to which servers besides the prepared ones, and for how long (phpMyAdmin) |
+| `servers[].sslMode`, `servers[].databases` | Encryption to a prepared server (`disable`, `require`, `verify-full`), and which of its databases are listed |
+| `cache.mode: auto`, `database.mode: none` | A shared cache only when there are several pods; an app that also works without a database of its own |
+| `ghost.registration` | Who may become a member: `none`, `invite`, `all` (Ghost) |
+| `ghost.deviceVerification`, `<app>.adminNetworks` | A code by e-mail for a new browser; only these networks reach the administration |
+| `ghost.localScripts`, `ghost.socialWeb`, `ghost.gravatar`, `ghost.indexNow` | What the site loads from or tells to other companies. All closed by default |
+| `database.tls.existingSecret` | Your own certificate for the included database; empty: made by the chart |
+| `uploadMaxSize` | The largest file somebody may send |
+| `monitoring.exporter.databaseImage`, `monitoring.rules.backupMaxAgeHours` | The metrics program for the included database; an alert when the last backup is older |
+| `ca.name`, `ca.keyType`, `ca.validity.*`, `ca.root.existingSecret`, `ca.existingSecret` | A certificate authority: its name, keys and years; signed by a root of your own, or with keys that exist already (step-ca) |
+| `certificates.defaultDuration/maxDuration/allowedNames/allowWildcards` | What the authority gives out: for how long and for which names |
+| `provisioners.acme.*`, `provisioners.admin.*`, `provisioners.extra` | The ways to get a certificate: ACME with its challenges, a password, others in the program's own words |
+| `database.mode: embedded` | The app's own small database on its volume |
+| `monitoring.rules.certificateDays` | An alert when a certificate ends in fewer days |
+| `shards`, `clickhouse.databases`, `clickhouse.logDays`, `clickhouse.profile` | Parts that the data is split into; databases made at the start, how long its own logs stay, limits for queries (ClickHouse) |
+| `auth.accounts[].read`, `auth.accounts[].write` | Which databases an account for a program may read or change |
+| `keeper.*`, `persistence.keeper` | The small servers that keep the copies in step: how many, resources, volume |
+| `exposure.extraHosts`, `exposure.tls.destinationCA` | More public names; the authority of the inner certificate, for a Route that encrypts again |
+| `vaultwarden.registrationDomains`, `vaultwarden.invite`, `vaultwarden.invitations`, `vaultwarden.organizations` | Who may get a safe: addresses of these domains, people invited at the installation, people invited by others; who may make organisations (Vaultwarden) |
+| `vaultwarden.admin.sessionMinutes`, `vaultwarden.audit.keepDays`, `vaultwarden.icons`, `vaultwarden.passwordHints`, `vaultwarden.push.*` | The administration page, the audit log, and what the safe loads from or tells to others. Closed by default |
+| `auth.oidc.registration`, `auth.oidc.allowUnverifiedEmail` | May a company sign-in make a new account; also with an address that the company did not check |
+| `zitadel.adoptDatabase`, `zitadel.organization`, `zitadel.requireMfa`, `zitadel.hideUnknownUsers`, `zitadel.lockAfter` | Taking over a database that has data; the first organisation; the rules for signing in (ZITADEL) |
+| `<app>.smtp.fromName`, `<app>.smtp.replyTo`, `<app>.smtp.tls` | Name and answer address of mails; encryption to the mail server |
+| `tracing.otlp.fraction` | The part of the requests that is traced |
+| `monitoring.serviceMonitor.labels` | Labels that your Prometheus looks for |
+| `catalogs.<name>.properties`, `catalogs.<name>.secrets` | Places Trino reads from: the connector's own settings; settings whose value comes from a Secret |
+| `coordinator.resources/config`, `workers.resources/config` | Per kind of node: processor and memory, extra settings of the program |
+| `workers.replicas`, `workers.stopMinutes`, `workers.autoscaling.*` | How many workers, how long one may finish its work before it leaves, more of them under load |
+| `auth.groups`, `auth.oidc.adminUsers` | Groups of accounts for the rules; who administrates, by name, when the sign-in gives no groups |
+| `access.catalogs`, `access.rules` | Who may use what; `rules` in the program's own form |
+| `spill.enabled/size` | Disk for work that does not fit into memory |
+| `faultTolerance.enabled/policy` | Work survives the loss of a worker, with a bucket for what is half done |
+| `trino.environment/config/files/logLevels` | The program's own settings |
 | `backup.oadp.*` | Example Schedule and hooks |
 
 Each chart has `values.schema.json` that rejects invalid combinations, and `ci/<profile>-values.yaml` for the

@@ -1,0 +1,117 @@
+{{- $v := .Values -}}{{- $m := $v.monitoring -}}{{- $full := include "common.names.fullname" . -}}{{- $ns := .Release.Namespace -}}{{- $cron := include "plone.cronName" . -}}
+{{- $labels := include "common.labels.standard" (dict "context" $ "component" "metrics") -}}
+{{- $setup := printf "%s-setup-.+" ($full | trunc 48 | trimSuffix "-") -}}
+{{- if $m.exporter.enabled }}
+{{- range $x := list (list (printf "%s-metrics" $full) 9113 "web") (list (printf "%s-backend-metrics" $full) 9180 "backend") }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ index $x 0 }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true      # a closed site still tells why
+  ports: [{name: metrics, port: {{ index $x 1 }}, targetPort: {{ index $x 1 }}, protocol: TCP}]
+  selector: {{- include "common.labels.selector" (dict "context" $ "component" (index $x 2)) | nindent 4 }}
+{{- end }}
+{{- end }}
+{{- if $m.serviceMonitor.enabled }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ $full }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "metrics") | nindent 6 }}
+  endpoints: [{port: metrics, interval: {{ $m.serviceMonitor.interval }}}]
+{{- end }}
+{{- if $m.rules.enabled }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ $full }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  groups:
+    - name: {{ $full }}
+      rules:
+        - alert: PloneDown
+          expr: {{ printf "kube_deployment_status_replicas_available{namespace=%q,deployment=%q} < 1" $ns $full | quote }}
+          for: 5m
+          labels: {severity: critical}
+          annotations: {summary: "Plone {{ $full }}: the website does not answer"}
+        - alert: PloneBackendDown
+          expr: {{ printf "kube_deployment_status_replicas_available{namespace=%q,deployment=\"%s-backend\"} < 1" $ns $full | quote }}
+          for: 5m
+          labels: {severity: critical}
+          annotations: {summary: "Plone {{ $full }}: the backend does not answer, visitors see a notice instead of the pages"}
+        {{- if eq $v.database.mode "bundled" }}
+        - alert: PloneDatabaseDown
+          expr: {{ printf "kube_statefulset_status_replicas_ready{namespace=%q,statefulset=\"%s-db\"} < 1" $ns $full | quote }}
+          for: 5m
+          labels: {severity: critical}
+          annotations: {summary: "Plone {{ $full }}: the database does not answer"}
+        {{- else if $m.serviceMonitor.enabled }}
+        - alert: PloneDatabaseDown
+          expr: {{ printf "max(plone_database_up{namespace=%q,service=\"%s-backend-metrics\"}) < 1" $ns $full | quote }}
+          for: 5m
+          labels: {severity: critical}
+          annotations: {summary: "Plone {{ $full }}: the outside database does not answer"}
+        {{- end }}
+        {{- if $m.serviceMonitor.enabled }}
+        - alert: PloneRequestsWait
+          expr: {{ printf "min_over_time(sum(plone_requests_waiting{namespace=%q,service=\"%s-backend-metrics\"})[10m:1m]) > 0" $ns $full | quote }}
+          labels: {severity: warning}
+          annotations: {summary: "Plone {{ $full }}: for 10 minutes, requests have been waiting for a free thread. More replicas or a larger size help"}
+        {{- end }}
+        - alert: PloneSetupFailed
+          expr: {{ printf "max by (job_name) (kube_job_failed{namespace=%q,job_name=~%q,condition=\"true\"}) > 0" $ns $setup | quote }}
+          labels: {severity: critical}
+          annotations: {summary: "Plone {{ $full }}: the Job {{ "{{ $labels.job_name }}" }}, which installs and updates the site, failed. Its log says why; delete it when that is solved"}
+        {{- range $name, $x := dict "Database" (list (eq $v.database.mode "bundled") (printf "data-%s-db-0" $full)) "Backup" (list (and $v.backup.enabled $v.persistence.backup.enabled) (printf "%s-backup" $full)) }}
+        {{- if index $x 0 }}
+        - alert: Plone{{ $name }}VolumeAlmostFull
+          {{- if eq $name "Backup" }}      # mounted, and so measured, only while a backup runs
+          expr: {{ printf "last_over_time(kubelet_volume_stats_available_bytes{namespace=%q,persistentvolumeclaim=%q}[26h]) / last_over_time(kubelet_volume_stats_capacity_bytes[26h]) < 0.15" $ns (index $x 1) | quote }}
+          {{- else }}
+          expr: {{ printf "kubelet_volume_stats_available_bytes{namespace=%q,persistentvolumeclaim=%q} / kubelet_volume_stats_capacity_bytes < 0.15" $ns (index $x 1) | quote }}
+          for: 10m
+          {{- end }}
+          labels: {severity: warning}
+          annotations: {summary: "Plone {{ $full }}: less than 15% of the volume {{ index $x 1 }} is free"}
+        {{- end }}
+        {{- end }}
+        {{- if $v.backup.enabled }}
+        # Also for a Job that somebody started by hand. Ends by itself with the next good backup.
+        - alert: PloneBackupFailed
+          expr: {{ printf "max by (job_name) (kube_job_status_start_time{namespace=%q} and on (job_name) kube_job_owner{namespace=%q,owner_kind=\"CronJob\",owner_name=\"%s-backup\"} and on (job_name) kube_job_failed{namespace=%q,condition=\"true\"} == 1) > on () group_left () (max(kube_cronjob_status_last_successful_time{namespace=%q,cronjob=\"%s-backup\"}) or vector(0))" $ns $ns $cron $ns $ns $cron | quote }}
+          labels: {severity: warning}
+          annotations: {summary: "Plone {{ $full }}: the backup {{ "{{ $labels.job_name }}" }} failed"}
+        - alert: PloneBackupTooOld
+          expr: {{ printf "time() - max(kube_cronjob_status_last_successful_time{namespace=%q,cronjob=\"%s-backup\"}) > %d * 3600" $ns $cron (int $m.rules.backupMaxAgeHours) | quote }}
+          labels: {severity: critical}
+          annotations: {summary: "Plone {{ $full }}: the last good backup is older than {{ $m.rules.backupMaxAgeHours }} hours"}
+        # The rule above knows no time as long as there has never been a good one.
+        - alert: PloneBackupMissing
+          expr: {{ printf "max by (cronjob) (kube_cronjob_info{namespace=%q,cronjob=\"%s-backup\"}) unless max by (cronjob) (kube_cronjob_status_last_successful_time{namespace=%q})" $ns $cron $ns | quote }}
+          for: {{ $m.rules.backupMaxAgeHours }}h
+          labels: {severity: critical}
+          annotations: {summary: "Plone {{ $full }}: there has never been a good backup"}
+        {{- end }}
+{{- end }}
+{{- if $m.dashboards.enabled }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-dashboard
+  labels:
+    {{- $labels | nindent 4 }}
+    {{- toYaml $m.dashboards.labels | nindent 4 }}
+data:
+  {{ $full }}.json: {{ .Files.Get "files/dashboard.json" | toJson }}
+{{- end }}

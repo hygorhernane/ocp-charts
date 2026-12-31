@@ -1,0 +1,107 @@
+{{- if .Values.backup.enabled }}
+{{- $v := .Values -}}{{- $full := include "common.names.fullname" . -}}{{- $cron := include "plone.cronName" . -}}
+{{- range $what := list "backup" "restore" }}
+{{- $isBackup := eq $what "backup" }}
+---
+{{- if not $isBackup }}
+# Never runs by itself: kubectl create job <name> --from=cronjob/{{ $cron }}-restore
+{{- end }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $cron }}-{{ $what }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "backup") | nindent 4 }}
+spec:
+  schedule: {{ $v.backup.schedule | quote }}
+  suspend: {{ not $isBackup }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    metadata:
+      labels: {{- include "common.labels.selector" (dict "context" $ "component" "backup") | nindent 8 }}
+    spec:
+      backoffLimit: {{ ternary 2 0 $isBackup }}
+      template:
+        metadata:
+          labels: {{- include "plone.pod.labels" (dict "context" $ "component" "backup") | nindent 12 }}
+        spec:
+          restartPolicy: Never
+          {{- include "plone.pod.common" (dict "context" $) | nindent 10 }}
+          initContainers:
+            {{- range $step := ternary (list "clean") (list "fetch") $isBackup }}
+            - name: {{ $step }}
+              {{- include "plone.container.common" $ | nindent 14 }}
+              command: [{{ include "plone.python" $ }}, /scripts/backup.py, {{ $step }}]
+              env: {{- include "plone.backup.env" $ | nindent 16 }}
+              volumeMounts:
+                {{- include "plone.mounts" $ | nindent 16 }}
+                - {name: backup, mountPath: /backup}
+                {{- if $v.trustedCA.existingConfigMap }}
+                - {name: company-ca, mountPath: /company-ca, readOnly: true}
+                {{- end }}
+              {{- include "common.resources" (dict "resources" $v.backup.resources) | nindent 14 }}
+            {{- end }}
+            - name: {{ ternary "dump" "load" $isBackup }}
+              image: {{ include "common.images.image" (dict "image" $v.database.image "context" $) }}
+              imagePullPolicy: {{ $v.database.image.pullPolicy }}
+              {{- include "common.security.container" $ | nindent 14 }}
+              {{- if $isBackup }}
+              command: [bash, -ec, 'umask 007; pg_dump --format=custom --no-owner --no-privileges --file=/backup/new/database.dump; echo "database copied"']
+              {{- else }}
+              command: [bash, /scripts/load.sh]
+              {{- end }}
+              env:
+                {{- include "plone.env" $ | nindent 16 }}
+                # The server ends the session of a killed pod after half a minute.
+                - {name: PGOPTIONS, value: "-c tcp_keepalives_idle=15 -c tcp_keepalives_interval=5 -c tcp_keepalives_count=3{{ if eq $v.database.mode "bundled" }} -c tcp_user_timeout=30000{{ end }}"}
+              volumeMounts:
+                {{- include "plone.mounts" $ | nindent 16 }}
+                - {name: backup, mountPath: /backup}
+              {{- include "common.resources" (dict "resources" $v.backup.resources) | nindent 14 }}
+          containers:
+            {{- if $isBackup }}
+            - name: keep
+              {{- include "plone.container.common" $ | nindent 14 }}
+              command: [{{ include "plone.python" $ }}, /scripts/backup.py, keep]
+              env: {{- include "plone.backup.env" $ | nindent 16 }}
+              volumeMounts:
+                {{- include "plone.mounts" $ | nindent 16 }}
+                - {name: backup, mountPath: /backup}
+                {{- if $v.trustedCA.existingConfigMap }}
+                - {name: company-ca, mountPath: /company-ca, readOnly: true}
+                {{- end }}
+              {{- include "common.resources" (dict "resources" $v.backup.resources) | nindent 14 }}
+            {{- else }}
+            # An older backup is updated, and the site gets the address and the settings of this installation.
+            - {{- include "plone.setup.container" (merge (dict "afterRestore" (printf "-n %s scale deployment %s-backend --replicas=%s" $.Release.Namespace $full (include "plone.replicas" $))) $) | nindent 14 }}
+            {{- end }}
+          volumes:
+            {{- include "plone.volumes" $ | nindent 12 }}
+            {{- if $v.persistence.backup.enabled }}
+            - {name: backup, persistentVolumeClaim: {claimName: {{ $full }}-backup}}
+            {{- else }}
+            - {name: backup, emptyDir: {}}
+            {{- end }}
+            {{- with $v.trustedCA.existingConfigMap }}
+            - {name: company-ca, configMap: {name: {{ . }}}}
+            {{- end }}
+{{- end }}
+{{- if $v.persistence.backup.enabled }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $full }}-backup
+  labels: {{- include "common.labels.selector" (dict "context" $ "component" "backup") | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: [{{ $v.persistence.backup.accessMode }}]
+  {{- with $v.persistence.backup.storageClass }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources: {requests: {storage: {{ $v.persistence.backup.size }}}}
+{{- end }}
+{{- end }}

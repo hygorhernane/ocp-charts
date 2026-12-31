@@ -32,6 +32,9 @@ autoscaling:
   maxReplicas: 6
   targetCPUUtilizationPercentage: 75
 
+demo:
+  enabled: false           # an example portal in a new site: news, events, pictures, PDF files, an editor and a reader. In Portuguese for pt-br
+
 plone:
   ## Public address. Empty: built from exposure.host and exposure.tls.
   url: ""
@@ -127,6 +130,56 @@ persistence:
     storageClass: ""       # empty: the cluster default
     accessMode: ReadWriteOnce
     size: 20Gi
+  backup:                  # only with backup.enabled
+    enabled: true          # false: backups are only in the bucket
+    storageClass: ""
+    accessMode: ReadWriteOnce
+    size: 20Gi             # every backup is a full copy: about the size of the database, times backup.keep
+
+## A copy of the database, and so of the whole site, by a schedule; the site stays open. Also makes the CronJob
+## <name>-restore, which never runs by itself.
+backup:
+  enabled: false
+  schedule: "15 1 * * *"
+  keep: 7                  # older ones are deleted, on the volume and in the bucket
+  restore: latest          # what the restore Job takes: latest, or the name of a backup such as 2027-01-31T011500Z
+  resources:
+    requests: {cpu: 50m, memory: 128Mi}
+    limits: {memory: 1Gi}
+
+## A second copy of every backup in a bucket (S3).
+objectStorage:
+  enabled: false
+  endpoint: ""             # https://s3.example.com; empty: Amazon
+  region: us-east-1
+  bucket: ""
+  prefix: ""               # folder in the bucket; empty: <namespace>/<name>
+  existingSecret: ""
+  accessKeyKey: AWS_ACCESS_KEY_ID          # names of the keys inside the Secret
+  secretKeyKey: AWS_SECRET_ACCESS_KEY
+
+trustedCA:
+  existingConfigMap: ""    # certificate authorities of your own for the bucket: keys that end in .crt or .pem
+
+## For Prometheus and Grafana. All off: nothing of it is installed.
+monitoring:
+  exporter:
+    enabled: false         # numbers of nginx (port 9113) and of the backend and its database (port 9180)
+    image:
+      registry: quay.io
+      repository: hygorhernane/nginx-exporter
+      tag: "1.5.5"
+      digest: ""
+      pullPolicy: IfNotPresent
+  serviceMonitor:
+    enabled: false         # Prometheus collects them; needs exporter.enabled
+    interval: 30s
+  rules:
+    enabled: false         # alerts: website, backend or database down, setup failed, disks almost full, backups
+    backupMaxAgeHours: 50
+  dashboards:
+    enabled: false         # a Grafana dashboard in a ConfigMap, found by its label
+    labels: {grafana_dashboard: "1"}
 
 ## Leave UIDs empty on OpenShift. On plain Kubernetes set fsGroup, for example 65532.
 podSecurityContext: {}

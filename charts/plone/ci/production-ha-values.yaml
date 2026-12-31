@@ -7,3 +7,13 @@ exposure:
 plone:
   admin:
     email: admin@example.com
+# Backups on a volume and in a bucket, and monitoring.
+backup: {enabled: true, keep: 14}
+persistence:
+  backup: {size: 50Gi}
+objectStorage: {enabled: true, endpoint: "https://s3.example.com", bucket: backups, existingSecret: plone-bucket}
+monitoring:
+  exporter: {enabled: true}
+  serviceMonitor: {enabled: true}
+  rules: {enabled: true}
+  dashboards: {enabled: true}

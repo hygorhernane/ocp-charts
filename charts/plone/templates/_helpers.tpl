@@ -24,6 +24,17 @@
 {{- if .Values.plone.smtp.enabled -}}
 {{- include "common.validate.required" (dict "value" .Values.plone.smtp.host "name" "plone.smtp.host" "hint" "address of your mail server") -}}
 {{- end -}}
+{{- if .Values.objectStorage.enabled -}}
+{{- if not .Values.backup.enabled -}}{{- fail "objectStorage is only used for backups: set backup.enabled=true too" -}}{{- end -}}
+{{- include "common.validate.required" (dict "value" .Values.objectStorage.bucket "name" "objectStorage.bucket" "hint" "name of the bucket") -}}
+{{- include "common.validate.required" (dict "value" .Values.objectStorage.existingSecret "name" "objectStorage.existingSecret" "hint" "Secret with the two keys of the bucket") -}}
+{{- end -}}
+{{- if and .Values.backup.enabled (not .Values.persistence.backup.enabled) (not .Values.objectStorage.enabled) -}}
+{{- fail "backups need a place: persistence.backup.enabled, objectStorage.enabled, or both" -}}
+{{- end -}}
+{{- if and .Values.monitoring.serviceMonitor.enabled (not .Values.monitoring.exporter.enabled) -}}
+{{- fail "monitoring.serviceMonitor needs the numbers: set monitoring.exporter.enabled=true too" -}}
+{{- end -}}
 {{- end -}}
 
 {{- define "plone.adminSecret" -}}{{ default (include "common.names.fullname" .) .Values.plone.admin.existingSecret }}{{- end -}}
@@ -57,7 +68,7 @@
 {{- $smtp = dict "host" .host "port" (int .port) "security" .security "username" .username "fromAddress" (default $o.admin.email .fromAddress) "fromName" (default $o.siteTitle .fromName) -}}
 {{- end -}}{{- end -}}
 {{- dict "adminUser" $o.admin.username "adminEmail" $o.admin.email "title" $o.siteTitle "description" $o.siteDescription "language" $o.language
-  "timezone" $o.timezone "exampleContent" $o.exampleContent "addons" $o.addons "settings" (default dict $o.settings) "smtp" $smtp | toPrettyJson -}}
+  "timezone" $o.timezone "exampleContent" $o.exampleContent "demo" .Values.demo.enabled "addons" $o.addons "settings" (default dict $o.settings) "smtp" $smtp | toPrettyJson -}}
 {{- end -}}
 
 {{/* nginx: public address in the form Zope wants, scheme/host:port. */}}
@@ -65,7 +76,7 @@
 {{- $u := urlParse (include "plone.url" .) -}}
 {{- $host := ternary $u.host (printf "%s:%s" $u.host (ternary "443" "80" (eq $u.scheme "https"))) (contains ":" $u.host) -}}
 {{- .Files.Get "files/nginx/site.conf" | replace "@BACKEND@" (printf "%s-backend" (include "common.names.fullname" .)) | replace "@VHOST@" (printf "%s/%s" $u.scheme $host)
-  | replace "@SCHEME@" $u.scheme | replace "@UPLOAD@" (mul 2 (int .Values.plone.maxUploadSizeMB) | toString) | replace "@TIMEOUT@" (int .Values.requestTimeoutSeconds | toString) -}}
+  | replace "@SCHEME@" $u.scheme | replace "@NUMBERS@" (ternary "\nserver { listen 127.0.0.1:8083; access_log off; location = /numbers { stub_status; } location / { return 404; } }\n" "" .Values.monitoring.exporter.enabled) | replace "@UPLOAD@" (mul 2 (int .Values.plone.maxUploadSizeMB) | toString) | replace "@TIMEOUT@" (int .Values.requestTimeoutSeconds | toString) -}}
 {{- end -}}
 
 {{/* ---- Parts of the pods that run the backend's code (backend, setup, cron, test) ---- */}}
@@ -185,23 +196,58 @@ spec:
 {{- end }}
 {{- end -}}
 
+{{/* Names of CronJobs may have 52 characters. */}}
+{{- define "plone.cronName" -}}{{ include "common.names.fullname" . | trunc 44 | trimSuffix "-" }}{{- end -}}
+
 {{- define "plone.setup.podSpec" -}}
 restartPolicy: Never
 {{ include "plone.pod.common" (dict "context" $) }}
 terminationGracePeriodSeconds: 30
 containers:
-  - name: setup
-    {{- include "plone.container.common" . | nindent 4 }}
-    command: [{{ include "plone.python" . }}, /scripts/setup.py]
-    env:
-      {{- include "plone.env" . | nindent 6 }}
-      - name: ADMIN_PASSWORD
-        valueFrom: {secretKeyRef: {name: {{ include "plone.adminSecret" . }}, key: admin-password}}
-      {{- if and .Values.plone.smtp.enabled .Values.plone.smtp.existingSecret }}
-      - name: SMTP_PASSWORD
-        valueFrom: {secretKeyRef: {name: {{ .Values.plone.smtp.existingSecret }}, key: smtp-password}}
-      {{- end }}
-    volumeMounts: {{- include "plone.mounts" . | nindent 6 }}
-    {{- include "common.resources" (dict "resources" .Values.setup.resources) | nindent 4 }}
+  - {{- include "plone.setup.container" . | nindent 4 }}
 volumes: {{- include "plone.volumes" . | nindent 2 }}
+{{- end -}}
+
+{{/* Also the last step of a restore. */}}
+{{- define "plone.setup.container" -}}
+name: setup
+{{ include "plone.container.common" . }}
+command: [{{ include "plone.python" . }}, /scripts/setup.py]
+env:
+  {{- include "plone.env" . | nindent 2 }}
+  - name: ADMIN_PASSWORD
+    valueFrom: {secretKeyRef: {name: {{ include "plone.adminSecret" . }}, key: admin-password}}
+  {{- if and .Values.plone.smtp.enabled .Values.plone.smtp.existingSecret }}
+  - name: SMTP_PASSWORD
+    valueFrom: {secretKeyRef: {name: {{ .Values.plone.smtp.existingSecret }}, key: smtp-password}}
+  {{- end }}
+  {{- with .afterRestore }}
+  - {name: AFTER_RESTORE, value: {{ . | quote }}}
+  {{- end }}
+  {{- if .Values.demo.enabled }}
+  {{- range list "editor" "reader" }}
+  - name: {{ upper . }}_PASSWORD
+    valueFrom: {secretKeyRef: {name: {{ include "common.names.fullname" $ }}, key: demo-{{ . }}-password}}
+  {{- end }}
+  {{- end }}
+volumeMounts: {{- include "plone.mounts" . | nindent 2 }}
+{{- include "common.resources" (dict "resources" .Values.setup.resources) | nindent 0 }}
+{{- end -}}
+
+{{/* backup.py: how many stay, what comes back, and the bucket. */}}
+{{- define "plone.backup.env" -}}
+{{- $o := .Values.objectStorage -}}
+{{- include "plone.env" . }}
+- {name: KEEP, value: {{ int .Values.backup.keep | quote }}}
+- {name: RESTORE, value: {{ .Values.backup.restore | quote }}}
+- {name: VOLUME, value: {{ .Values.persistence.backup.enabled | quote }}}
+- {name: BACKEND, value: {{ include "common.names.fullname" . }}-backend}
+{{- if $o.enabled }}
+- {name: S3_ENDPOINT, value: {{ $o.endpoint | quote }}}
+- {name: S3_REGION, value: {{ $o.region | quote }}}
+- {name: S3_BUCKET, value: {{ $o.bucket | quote }}}
+- {name: S3_PREFIX, value: {{ default (printf "%s/%s" .Release.Namespace (include "common.names.fullname" .)) $o.prefix | quote }}}
+- {name: S3_ID, valueFrom: {secretKeyRef: {name: {{ $o.existingSecret }}, key: {{ $o.accessKeyKey }}}}}
+- {name: S3_KEY, valueFrom: {secretKeyRef: {name: {{ $o.existingSecret }}, key: {{ $o.secretKeyKey }}}}}
+{{- end }}
 {{- end -}}

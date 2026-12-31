@@ -1,0 +1,45 @@
+{
+  "front": {
+    "description": "Services, news and documents of Example Town. An example portal: every name, number and address on it is invented.",
+    "lead": "Welcome. Here you find the services of the town, what is new, what is on, and the documents that show how public money is spent.",
+    "services": "Services", "news": "Latest news", "events": "What is on",
+    "editing": "How this portal works",
+    "help": ["Sign in at /login to change anything on it, directly on the page. The administrator, an editor and a reader have an account: the notes after the installation say where their passwords are.",
+             "The editor writes and sends pages for review, the administrator publishes them. One news item is waiting for review. The page For our staff is visible only after signing in."]
+  },
+  "pictures": {"id": "pictures", "title": "Pictures", "description": "The drawings of this portal.", "drawings": {"town": "Drawing of a town between hills, with a river", "library": "Drawing of shelves full of books", "health": "Drawing of a health centre between trees", "street": "Drawing of a road under repair in front of houses"}},
+  "pages": [
+    {"id": "news", "title": "News", "description": "What is new in Example Town.", "listing": "News Item"},
+    {"id": "events", "title": "Events", "description": "Meetings, courses and culture.", "listing": "Event"},
+    {"id": "services", "title": "Services", "description": "What the town does for you, and how to ask for it.", "children": true, "text": ["Choose a service to see who can use it, what to bring and how long it takes."]},
+    {"id": "town", "title": "The town", "description": "Where we are and how the town is run.", "image": "town",
+     "text": ["Example Town lies on both sides of the Willow River, between two rows of low hills. It has 42,000 inhabitants, eleven schools, three health centres and one public library.", "## The town hall", "The mayor and a council of thirteen members are elected every four years. The meetings of the council are public, and their minutes are among the documents.", "## Getting here", "- By train: the station is in the centre, ten minutes on foot from the town hall.", "- By bus: lines 2 and 5 stop at the market square.", "- By bicycle: the river path is separate from the road."]},
+    {"id": "documents", "title": "Documents", "description": "Budgets, reports and minutes, free to read and to copy.", "children": true, "text": ["Everything here can be downloaded without signing in. The search of the portal also finds the words inside the PDF files: try the word aqueduct."]},
+    {"id": "contact", "title": "Contact", "description": "Address, opening hours and telephone numbers.", "contact": "Write to us with the contact form",
+     "text": ["Town Hall, 1 Market Square, Example Town", "## Opening hours", "- Monday to Friday: 8:30 to 17:00", "- Thursday: until 19:00", "- Saturday: 9:00 to 12:00, only the citizens' desk", "## Telephone", "- Citizens' desk: 555-0100", "- Water and streets, day and night: 555-0111", "- Health centre: 555-0122"]},
+    {"id": "staff", "title": "For our staff", "description": "Seen only after signing in.", "private": true, "text": ["This page is private. Visitors do not see it, not even in the search. Accounts with the role Reader, Editor or Site Administrator do.", "## This week", "- Monday: planning of the week, room 2", "- Wednesday: introduction to the new portal", "- Friday: the archive is closed"]}
+  ],
+  "services": [
+    {"id": "vaccination", "image": "health", "title": "Vaccination", "description": "Free for everybody, without an appointment.", "text": ["All three health centres vaccinate from Monday to Friday between 9:00 and 16:00.", "## What to bring", "- An identity document", "- The vaccination card, if you have one", "## How long it takes", "About twenty minutes, including the rest afterwards."]},
+    {"id": "library", "image": "library", "title": "Library card", "description": "Books, newspapers, computers and quiet rooms.", "text": ["The card is free and valid for two years. Children under twelve need the signature of an adult.", "## What to bring", "- An identity document", "- Something that shows your address, not older than three months", "## How long it takes", "You get the card at once."]},
+    {"id": "street-repair", "image": "street", "title": "Report a broken street", "description": "Holes, lamps, signs and drains.", "text": ["Tell us where it is and what is broken. A photo helps.", "## How it goes on", "- Within one working day somebody looks at it.", "- Dangerous places are closed off the same day.", "- Most repairs are done within two weeks."]}
+  ],
+  "news": [
+    {"id": "library-longer-hours", "image": "library", "days": 2, "title": "The library stays open longer", "description": "From next month also on Sunday afternoons.", "text": ["Many people asked for it: from the first Sunday of next month the public library is open from 14:00 to 18:00 on Sundays as well.", "The reading rooms and the computers can be used. Books can be returned at the machine beside the entrance, as on every other day."]},
+    {"id": "new-river-path", "image": "town", "days": 9, "title": "The river path is finished", "description": "Four kilometres for walkers and bicycles, separate from the road.", "text": ["The last part of the river path is open. It leads from the station to the sports fields without crossing a single road.", "The work took fourteen months and stayed within its budget. The numbers are in the annual report, among the documents."]},
+    {"id": "budget-meeting", "image": "street", "days": 16, "title": "Have your say about the budget", "description": "Three evenings, one in each part of the town.", "text": ["Every year the people of the town decide together about a part of the money for streets and parks. The proposals are shown and discussed on three evenings.", "Everybody over sixteen who lives here may vote."]}
+  ],
+  "waiting": {"id": "swimming-pool", "image": "health", "title": "The swimming pool opens on Saturday", "description": "Written by the editor. It waits for somebody who may publish it.", "text": ["Visitors do not see this news item yet. Sign in as the administrator, open it and choose Publish in the menu with the three dots."]},
+  "events": [
+    {"id": "council-meeting", "image": "town", "in": 6, "hour": 18, "hours": 2, "place": "Town Hall, large room", "title": "Meeting of the council", "description": "Public. The agenda is among the documents a week before.", "text": ["Everybody may listen. Questions from the public are taken in the last half hour."]},
+    {"id": "computer-course", "image": "library", "in": 13, "hour": 9, "hours": 3, "place": "Public library", "title": "First steps on the computer", "description": "A free course for beginners of every age.", "text": ["Writing a letter, sending a message, finding a service on this portal. Bring your own computer or use one of ours."]},
+    {"id": "market-of-the-farms", "image": "street", "in": 20, "hour": 8, "hours": 6, "place": "Market Square", "title": "Market of the farms", "description": "Fruit, bread, cheese and music.", "text": ["Twenty-two farms of the region sell what they grow. The square is closed for cars from 6:00."]}
+  ],
+  "documents": [
+    {"id": "annual-report", "title": "Annual report", "description": "What was done, and what it cost. PDF", "file": "annual-report.pdf",
+     "lines": ["# Annual report of Example Town", "An example document. All numbers are invented.", "", "## Money", "Taxes and fees ................ 61,200,000", "Schools and kindergartens ..... 24,800,000", "Health ........................ 15,100,000", "Streets, parks, river path ..... 9,700,000", "Administration ................. 6,900,000", "", "## Work of the year", "The river path was finished after fourteen months.", "The old aqueduct north of the town was repaired and carries water again.", "1,840 reports about broken streets came in; nine of ten were solved", "within two weeks."]},
+    {"id": "council-minutes", "title": "Minutes of the council", "description": "The last meeting, in short. PDF", "file": "council-minutes.pdf",
+     "lines": ["# Minutes of the council", "An example document. All names are invented.", "", "Present: eleven of thirteen members.", "", "1. The minutes of the last meeting are accepted.", "2. Longer opening hours of the library: accepted, ten votes to one.", "3. Market of the farms, once a month: accepted by all.", "4. New lamps on the school road: back to the committee, because the", "   offers are not complete."]}
+  ],
+  "people": {"editor": "Ellen Editor", "reader": "Rob Reader"}
+}

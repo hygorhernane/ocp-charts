@@ -13,8 +13,8 @@ CODE = os.environ['CHART_CODE']
 VERSION = importlib.metadata.version('Products.CMFPlone')
 SITE = 'Plone'
 # fits: the images that may work with the database. running: the setup Job changes it, the site is closed.
-# installing: the first install has not ended.
-EMPTY = {'fits': [], 'version': '0', 'running': False, 'installing': False}
+# installing: the first install has not ended. restoring: a backup is being loaded, or that broke off.
+EMPTY = {'fits': [], 'version': '0', 'running': False, 'installing': False, 'restoring': False}
 stopping = False
 
 
@@ -38,6 +38,12 @@ def site():
 def connect(name='plone-chart'):
     c = psycopg2.connect(connect_timeout=5, application_name=name)   # settings: the PG* variables
     c.autocommit = True
+    # When this pod is killed with its network, the server notices after half a minute, not after hours, and gives its locks back.
+    query(c, 'SET tcp_keepalives_idle = 15; SET tcp_keepalives_interval = 5; SET tcp_keepalives_count = 3')
+    try:   # the same for an answer that was on its way
+        query(c, 'SET tcp_user_timeout = 30000')
+    except psycopg2.Error:   # only a server on Linux knows it
+        pass
     return c
 
 
@@ -48,8 +54,9 @@ def query(c, sql, args=()):
 
 
 def state(c):
-    if not query(c, "SELECT to_regclass('chart_state') IS NOT NULL")[0][0]:
-        return dict(EMPTY)
+    known, restoring = query(c, "SELECT to_regclass('chart_state') IS NOT NULL, to_regclass('chart_restore.running') IS NOT NULL")[0]
+    if restoring or not known:
+        return {**EMPTY, 'restoring': restoring}
     row = query(c, 'SELECT state FROM chart_state')
     return {**EMPTY, **(row[0][0] if row else {})}
 

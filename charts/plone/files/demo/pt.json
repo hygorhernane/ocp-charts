@@ -1,0 +1,45 @@
+{
+  "front": {
+    "description": "Serviços, notícias e documentos de Vila Exemplo. Um portal de exemplo: todos os nomes, números e endereços são inventados.",
+    "lead": "Boas-vindas. Aqui você encontra os serviços do município, as notícias, a agenda e os documentos que mostram como o dinheiro público é usado.",
+    "services": "Serviços", "news": "Últimas notícias", "events": "Agenda",
+    "editing": "Como este portal funciona",
+    "help": ["Entre em /login para mudar qualquer coisa, direto na página. O administrador, uma editora e um leitor têm conta: as notas depois da instalação dizem onde estão as senhas.",
+             "A editora escreve e envia as páginas para revisão, o administrador publica. Uma notícia está esperando a revisão. A página Para a nossa equipe só aparece para quem entrou."]
+  },
+  "pictures": {"id": "imagens", "title": "Imagens", "description": "Os desenhos deste portal.", "drawings": {"town": "Desenho de uma cidade entre colinas, com um rio", "library": "Desenho de estantes cheias de livros", "health": "Desenho de um posto de saúde entre árvores", "street": "Desenho de uma rua em obras na frente de casas"}},
+  "pages": [
+    {"id": "noticias", "title": "Notícias", "description": "O que há de novo em Vila Exemplo.", "listing": "News Item"},
+    {"id": "agenda", "title": "Agenda", "description": "Reuniões, cursos e cultura.", "listing": "Event"},
+    {"id": "servicos", "title": "Serviços", "description": "O que o município faz por você e como pedir.", "children": true, "text": ["Escolha um serviço para ver quem pode usar, o que levar e quanto tempo demora."]},
+    {"id": "o-municipio", "title": "O município", "description": "Onde estamos e como o município é administrado.", "image": "town",
+     "text": ["Vila Exemplo fica nas duas margens do Rio dos Salgueiros, entre duas fileiras de colinas baixas. Tem 42 mil habitantes, onze escolas, três postos de saúde e uma biblioteca pública.", "## A prefeitura", "A prefeita ou o prefeito e uma câmara de treze membros são eleitos a cada quatro anos. As sessões da câmara são públicas, e as atas estão entre os documentos.", "## Como chegar", "- De trem: a estação fica no centro, a dez minutos a pé da prefeitura.", "- De ônibus: as linhas 2 e 5 param na praça do mercado.", "- De bicicleta: o caminho do rio é separado da rua."]},
+    {"id": "documentos", "title": "Documentos", "description": "Orçamentos, relatórios e atas, livres para ler e copiar.", "children": true, "text": ["Tudo aqui pode ser baixado sem conta. A busca do portal também encontra as palavras dentro dos arquivos PDF: procure a palavra adutora."]},
+    {"id": "contato", "title": "Contato", "description": "Endereço, horários e telefones.", "contact": "Escreva para nós pelo formulário de contato",
+     "text": ["Prefeitura, Praça do Mercado, 1, Vila Exemplo", "## Horários", "- Segunda a sexta: 8h30 às 17h", "- Quinta: até as 19h", "- Sábado: 9h às 12h, só o balcão do cidadão", "## Telefones", "- Balcão do cidadão: 555-0100", "- Água e ruas, dia e noite: 555-0111", "- Posto de saúde: 555-0122"]},
+    {"id": "equipe", "title": "Para a nossa equipe", "description": "Só aparece para quem entrou.", "private": true, "text": ["Esta página é privada. Visitantes não a veem, nem na busca. Contas com o papel Leitor, Editor ou Administrador do Site veem.", "## Esta semana", "- Segunda: planejamento da semana, sala 2", "- Quarta: apresentação do novo portal", "- Sexta: o arquivo está fechado"]}
+  ],
+  "services": [
+    {"id": "vacinacao", "image": "health", "title": "Vacinação", "description": "De graça para todos, sem hora marcada.", "text": ["Os três postos de saúde vacinam de segunda a sexta, das 9h às 16h.", "## O que levar", "- Um documento de identidade", "- A carteira de vacinação, se tiver", "## Quanto tempo demora", "Cerca de vinte minutos, com o descanso depois."]},
+    {"id": "biblioteca", "image": "library", "title": "Cartão da biblioteca", "description": "Livros, jornais, computadores e salas de estudo.", "text": ["O cartão é de graça e vale por dois anos. Crianças com menos de doze anos precisam da assinatura de um adulto.", "## O que levar", "- Um documento de identidade", "- Um comprovante de endereço dos últimos três meses", "## Quanto tempo demora", "O cartão sai na hora."]},
+    {"id": "buraco-na-rua", "image": "street", "title": "Avisar sobre um problema na rua", "description": "Buracos, lâmpadas, placas e bueiros.", "text": ["Diga onde fica e o que está quebrado. Uma foto ajuda.", "## O que acontece depois", "- Em um dia útil, alguém vai ver.", "- Lugares perigosos são isolados no mesmo dia.", "- A maioria dos consertos termina em duas semanas."]}
+  ],
+  "news": [
+    {"id": "biblioteca-mais-horas", "image": "library", "days": 2, "title": "Biblioteca fica aberta por mais tempo", "description": "A partir do próximo mês, também nas tardes de domingo.", "text": ["Muita gente pediu: a partir do primeiro domingo do próximo mês, a biblioteca pública abre também aos domingos, das 14h às 18h.", "As salas de leitura e os computadores podem ser usados. Os livros podem ser devolvidos na máquina ao lado da entrada, como nos outros dias."]},
+    {"id": "caminho-do-rio", "image": "town", "days": 9, "title": "O caminho do rio está pronto", "description": "Quatro quilômetros para pedestres e bicicletas, separados da rua.", "text": ["O último trecho do caminho do rio está aberto. Ele vai da estação até os campos de esporte sem cruzar nenhuma rua.", "A obra levou catorze meses e ficou dentro do orçamento. Os números estão no relatório anual, entre os documentos."]},
+    {"id": "orcamento-participativo", "image": "street", "days": 16, "title": "Dê sua opinião sobre o orçamento", "description": "Três noites, uma em cada parte do município.", "text": ["Todo ano, os moradores decidem juntos sobre uma parte do dinheiro para ruas e praças. As propostas são mostradas e discutidas em três noites.", "Pode votar quem mora aqui e tem mais de dezesseis anos."]}
+  ],
+  "waiting": {"id": "piscina", "image": "health", "title": "A piscina abre no sábado", "description": "Escrita pela editora. Espera alguém que possa publicar.", "text": ["Os visitantes ainda não veem esta notícia. Entre como administrador, abra a notícia e escolha Publicar no menu com os três pontos."]},
+  "events": [
+    {"id": "sessao-da-camara", "image": "town", "in": 6, "hour": 18, "hours": 2, "place": "Prefeitura, sala grande", "title": "Sessão da câmara", "description": "Pública. A pauta fica entre os documentos uma semana antes.", "text": ["Todos podem assistir. As perguntas do público ficam para a última meia hora."]},
+    {"id": "curso-de-computador", "image": "library", "in": 13, "hour": 9, "hours": 3, "place": "Biblioteca pública", "title": "Primeiros passos no computador", "description": "Um curso gratuito para iniciantes de todas as idades.", "text": ["Escrever uma carta, enviar uma mensagem, encontrar um serviço neste portal. Traga o seu computador ou use um dos nossos."]},
+    {"id": "feira-dos-sitios", "image": "street", "in": 20, "hour": 8, "hours": 6, "place": "Praça do Mercado", "title": "Feira dos sítios", "description": "Frutas, pães, queijos e música.", "text": ["Vinte e dois sítios da região vendem o que produzem. A praça fica fechada para carros a partir das 6h."]}
+  ],
+  "documents": [
+    {"id": "relatorio-anual", "title": "Relatório anual", "description": "O que foi feito e quanto custou. PDF", "file": "relatorio-anual.pdf",
+     "lines": ["# Relatório anual de Vila Exemplo", "Um documento de exemplo. Todos os números são inventados.", "", "## Dinheiro", "Impostos e taxas .............. 61.200.000", "Escolas e creches ............. 24.800.000", "Saúde ......................... 15.100.000", "Ruas, praças, caminho do rio ... 9.700.000", "Administração .................. 6.900.000", "", "## Obras do ano", "O caminho do rio ficou pronto depois de catorze meses.", "A antiga adutora ao norte da cidade foi consertada e leva água de novo.", "Chegaram 1.840 avisos sobre problemas nas ruas; nove em cada dez foram", "resolvidos em duas semanas."]},
+    {"id": "ata-da-camara", "title": "Ata da câmara", "description": "A última sessão, em resumo. PDF", "file": "ata-da-camara.pdf",
+     "lines": ["# Ata da câmara", "Um documento de exemplo. Todos os nomes são inventados.", "", "Presentes: onze dos treze membros.", "", "1. A ata da última sessão é aprovada.", "2. Mais horas na biblioteca: aprovado, dez votos a um.", "3. Feira dos sítios, uma vez por mês: aprovado por todos.", "4. Novas lâmpadas na rua da escola: volta para a comissão, porque as", "   propostas não estão completas."]}
+  ],
+  "people": {"editor": "Elena Editora", "reader": "Rui Leitor"}
+}

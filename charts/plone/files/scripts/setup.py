@@ -1,4 +1,4 @@
-"""Makes the site in an empty database, updates it when the code is newer, applies add-ons, settings and mail."""
+"""Makes the site in an empty database, updates it when the code is newer, applies add-ons, settings and mail. Also the last step of a restore."""
 import os
 import sys
 import time
@@ -38,6 +38,8 @@ if not lib.query(c, "SELECT pg_try_advisory_lock(hashtext('plone-chart-setup'))"
 lib.query(c, "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = current_database() AND usename = current_user "
              "AND application_name = 'plone-setup' AND pid <> pg_backend_pid()")
 s = lib.state(c)
+if s['restoring']:
+    fail('a backup was being loaded and that did not end: run the restore Job again')
 tables = lib.query(c, "SELECT count(*) FROM pg_tables WHERE schemaname = ANY (current_schemas(false)) AND tablename <> 'chart_state'")[0][0]
 if s['fits'] and not tables:
     fail('the database lost its content but the state of the site is still there. Restore the backup, or use an empty database for a new site')
@@ -47,6 +49,8 @@ if s['fits'] and lib.number(VERSION) < lib.number(s['version']):
     fail(f"the database belongs to Plone {s['version']}; {VERSION} cannot work with it. Going back needs the backup from before the update")
 if not s['fits'] and len(os.environ['ADMIN_PASSWORD']) < 8:
     fail('admin-password needs 8 characters or more')
+if s['running'] and CODE in s['fits']:   # an update to another image broke off, or the backup is from that moment. An update changes everything in one step or nothing
+    s = lib.write(c, running=False)
 if not s['fits']:
     s = lib.write(c, installing=True, running=True)
     say(f'installing Plone {VERSION}')
@@ -54,6 +58,7 @@ if not s['fits']:
 import transaction   # noqa: E402
 from ZODB.POSException import ConflictError   # noqa: E402
 from zope.component.hooks import setSite   # noqa: E402
+import demo   # noqa: E402
 import plone_image   # noqa: E402
 import settings   # noqa: E402
 
@@ -61,12 +66,19 @@ app = plone_image.database()
 if not s['fits'] and SITE not in app.objectIds():
     plone_image.create_site(app, {
         'site_id': SITE, 'title': want['title'], 'description': want['description'], 'default_language': want['language'],
-        'portal_timezone': want['timezone'], 'setup_content': want['exampleContent'],
+        'portal_timezone': want['timezone'], 'setup_content': want['exampleContent'] and not want['demo'],
     }, 'volto', want['adminUser'], os.environ['ADMIN_PASSWORD'], want['adminEmail'])
     transaction.commit()
     say('the site is made')
 site = app[SITE]
 setSite(site)
+if want['demo'] and not demo.made(site):
+    if s['fits']:
+        say('the example portal is only made together with a new site; this site stays as it is')
+    else:
+        demo.fill(site, want['timezone'], bool(want['smtp']))
+        transaction.commit()
+        say('the example portal is filled')
 
 if s['fits'] and CODE not in s['fits']:
     if s['running'] or plone_image.pending(site):   # running: an earlier Job stopped while it worked
@@ -106,3 +118,5 @@ else:
 if s['installing'] or not s['fits']:
     lib.write(c, fits=[CODE], version=VERSION, running=False, installing=False)
 say('done')
+if os.environ.get('AFTER_RESTORE'):
+    say('the backup is back. Now: kubectl', os.environ['AFTER_RESTORE'])

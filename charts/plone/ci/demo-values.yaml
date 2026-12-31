@@ -1,0 +1,6 @@
+# A first look: an invented town's portal, administrator admin@example.com with a generated password.
+demo: {enabled: true}
+exposure: {host: demo.example.com}
+plone:
+  siteTitle: Example Town
+  admin: {email: admin@example.com}

@@ -1,8 +1,24 @@
-Plone is being installed in namespace {{ .Release.Namespace }}. The first install takes a few minutes.
+{{- $ns := .Release.Namespace -}}{{- $full := include "common.names.fullname" . -}}{{- $cron := include "plone.cronName" . -}}
+Plone is being installed in namespace {{ $ns }}. The first install takes a few minutes.
 
 Address:  {{ include "plone.url" . }}   (sign in at /login)
 User:     {{ .Values.plone.admin.username }}
-Password: kubectl -n {{ .Release.Namespace }} get secret {{ include "plone.adminSecret" . }} -o jsonpath='{.data.admin-password}' | base64 -d
+Password: kubectl -n {{ $ns }} get secret {{ include "plone.adminSecret" . }} -o jsonpath='{.data.admin-password}' | base64 -d
+{{- if .Values.demo.enabled }}
 
-Progress: kubectl -n {{ .Release.Namespace }} get pods,jobs -l app.kubernetes.io/instance={{ .Release.Name }}
-Check:    helm test {{ .Release.Name }} -n {{ .Release.Namespace }}
+The example portal has two more accounts, editor and reader (only made together with a new site). Their passwords:
+          kubectl -n {{ $ns }} get secret {{ $full }} -o jsonpath='{.data.demo-editor-password}' | base64 -d
+          kubectl -n {{ $ns }} get secret {{ $full }} -o jsonpath='{.data.demo-reader-password}' | base64 -d
+{{- end }}
+
+Progress: kubectl -n {{ $ns }} get pods,jobs -l app.kubernetes.io/instance={{ .Release.Name }}
+Check:    helm test {{ .Release.Name }} -n {{ $ns }}
+{{- if .Values.backup.enabled }}
+
+Backup now:    kubectl -n {{ $ns }} create job {{ $cron }}-backup-now --from=cronjob/{{ $cron }}-backup
+Bring it back: kubectl -n {{ $ns }} scale deployment {{ $full }}-backend --replicas=0
+               kubectl -n {{ $ns }} create job {{ $cron }}-restore-now --from=cronjob/{{ $cron }}-restore      (backup {{ .Values.backup.restore }})
+{{- else }}
+
+There are no backups yet. The database holds the whole site: see backup.enabled.
+{{- end }}

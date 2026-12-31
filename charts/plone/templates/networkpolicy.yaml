@@ -46,6 +46,9 @@ spec:
         - podSelector:
             matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "web") | nindent 14 }}
       ports: [{port: 8080, protocol: TCP}, {port: 8081, protocol: TCP}]
+    {{- if .Values.monitoring.exporter.enabled }}
+    - ports: [{port: 9180, protocol: TCP}]      # numbers only, for Prometheus
+    {{- end }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -59,4 +62,7 @@ spec:
   ingress:
     # Numbers, not port names: with a name, OpenShift 5.0's network let other ports of the pod through.
     - ports: [{port: 8080, protocol: TCP}]
+    {{- if .Values.monitoring.exporter.enabled }}
+    - ports: [{port: 9113, protocol: TCP}]
+    {{- end }}
 {{- end }}

@@ -40,7 +40,10 @@ spec:
             - {name: MAX_REQUEST_MB, value: {{ mul 2 (int .Values.plone.maxUploadSizeMB) | quote }}}   # files travel as text, a third bigger
             - {name: STOP_SECONDS, value: {{ .Values.requestTimeoutSeconds | quote }}}
             - {name: ACCESS_LOG, value: "false"}   # nginx writes one
-          ports: [{name: http, containerPort: 8080}, {name: status, containerPort: 8081}]
+            {{- if .Values.monitoring.exporter.enabled }}
+            - {name: METRICS, value: "true"}
+            {{- end }}
+          ports: [{name: http, containerPort: 8080}, {name: status, containerPort: 8081}{{ if .Values.monitoring.exporter.enabled }}, {name: metrics, containerPort: 9180}{{ end }}]
           startupProbe: {httpGet: {path: /health, port: status}, periodSeconds: 2, timeoutSeconds: 5, failureThreshold: 90}
           readinessProbe: {httpGet: {path: /chart-ready, port: http}, periodSeconds: 5, timeoutSeconds: 10}
           livenessProbe: {httpGet: {path: /chart-health, port: http}, initialDelaySeconds: 30, periodSeconds: 30, timeoutSeconds: 20, failureThreshold: 6}
