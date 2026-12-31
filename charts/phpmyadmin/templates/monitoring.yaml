@@ -1,0 +1,72 @@
+{{- $full := include "common.names.fullname" . -}}{{- $m := .Values.monitoring -}}{{- $ns := .Release.Namespace -}}
+{{- if $m.exporter.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}-metrics
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "metrics") | nindent 4 }}
+spec:
+  clusterIP: None
+  ports: [{name: metrics, port: 9113, targetPort: 9113, protocol: TCP}]
+  selector: {{- include "common.labels.selector" (dict "context" $ "component" "web") | nindent 4 }}
+{{- end }}
+{{- if $m.serviceMonitor.enabled }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "metrics") | nindent 4 }}
+spec:
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "metrics") | nindent 6 }}
+  endpoints: [{port: metrics, interval: {{ $m.serviceMonitor.interval }}}]
+{{- end }}
+{{- if $m.rules.enabled }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "metrics") | nindent 4 }}
+spec:
+  groups:
+    - name: {{ $full }}
+      rules:
+        - alert: PhpMyAdminDown
+          expr: {{ printf "kube_deployment_status_replicas_available{namespace=%q,deployment=%q} < 1" $ns $full | quote }}
+          for: 5m
+          labels: {severity: warning}
+          annotations: {summary: "phpMyAdmin {{ $full }} does not answer"}
+        {{- if eq (include "phpmyadmin.cache" .) "bundled" }}
+        - alert: PhpMyAdminSignInsDown
+          expr: {{ printf "kube_deployment_status_replicas_available{namespace=%q,deployment=\"%s-cache\"} < 1" $ns $full | quote }}
+          for: 5m
+          labels: {severity: warning}
+          annotations: {summary: "phpMyAdmin {{ $full }}: nobody can sign in, the Valkey pod that remembers it does not answer"}
+        {{- end }}
+        {{- if eq .Values.database.mode "bundled" }}
+        - alert: PhpMyAdminStorageDown
+          expr: {{ printf "kube_statefulset_status_replicas_ready{namespace=%q,statefulset=\"%s-db\"} < 1" $ns $full | quote }}
+          for: 5m
+          labels: {severity: warning}
+          annotations: {summary: "phpMyAdmin {{ $full }}: saved queries and settings are not available"}
+        - alert: PhpMyAdminDiskAlmostFull
+          expr: {{ printf "kubelet_volume_stats_available_bytes{namespace=%q,persistentvolumeclaim=\"data-%s-db-0\"} / kubelet_volume_stats_capacity_bytes < 0.1" $ns $full | quote }}
+          for: 15m
+          labels: {severity: warning}
+          annotations: {summary: "phpMyAdmin {{ $full }}: less than 10% of the volume for saved queries is free"}
+        {{- end }}
+{{- end }}
+{{- if $m.dashboards.enabled }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-dashboard
+  labels:
+    {{- include "common.labels.standard" (dict "context" $ "component" "metrics") | nindent 4 }}
+    {{- toYaml $m.dashboards.labels | nindent 4 }}
+data:
+  {{ $full }}.json: {{ .Files.Get "files/dashboard.json" | toJson }}
+{{- end }}

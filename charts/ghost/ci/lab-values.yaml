@@ -1,0 +1,6 @@
+# A small site with backups on a volume.
+exposure: {host: blog.example.com}
+ghost:
+  title: Team blog
+  admin: {email: admin@example.com}
+backup: {enabled: true}

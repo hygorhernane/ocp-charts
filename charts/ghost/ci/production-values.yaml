@@ -1,0 +1,24 @@
+# Database outside, own passwords, e-mail, administration from the own network only, backups in a bucket, monitoring.
+size: medium
+exposure: {host: www.example.com}
+ghost:
+  title: Example
+  language: pt-BR
+  timezone: America/Sao_Paulo
+  admin: {name: Web team, email: web@example.com, existingSecret: ghost-admin}
+  registration: all
+  adminNetworks: [203.0.113.0/24]
+  smtp: {enabled: true, host: smtp.example.com, port: 587, username: ghost, existingSecret: ghost-smtp, from: "Example <news@example.com>"}
+database:
+  mode: external
+  external: {host: mysql.databases.svc, existingSecret: ghost-database, tls: true}
+trustedCA: {existingConfigMap: company-ca}
+backup: {enabled: true, keep: 30}
+objectStorage: {enabled: true, endpoint: "https://s3.example.com", bucket: backups, existingSecret: ghost-bucket}
+networkPolicy:
+  from: [{namespaceSelector: {matchLabels: {policy-group.network.openshift.io/ingress: ""}}}]
+monitoring:
+  exporter: {enabled: true}
+  serviceMonitor: {enabled: true}
+  rules: {enabled: true}
+  dashboards: {enabled: true}

@@ -1,0 +1,34 @@
+{{- $full := include "common.names.fullname" . -}}
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ $full }}-test
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "test") | nindent 4 }}
+  annotations:
+    helm.sh/hook: test
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  restartPolicy: Never
+  {{- include "phpmyadmin.pod" . | nindent 2 }}
+  containers:
+    - name: test
+      {{- include "phpmyadmin.container" . | nindent 6 }}
+      command: [/usr/bin/php, /scripts/test.php]
+      env:
+        - {name: SERVICE_URL, value: "http://{{ $full }}:8080"}
+        - {name: VERSION, value: {{ .Chart.AppVersion | quote }}}
+      resources: {requests: {cpu: 20m, memory: 32Mi}, limits: {memory: 128Mi}}
+      volumeMounts:
+        - {name: tmp, mountPath: /tmp}
+        - {name: settings, mountPath: /settings, readOnly: true}
+        - {name: scripts, mountPath: /scripts, readOnly: true}
+        {{- if .Values.demo.enabled }}
+        - {name: demo, mountPath: /demo, readOnly: true}
+        {{- end }}
+  volumes:
+    - {name: tmp, emptyDir: {}}
+    - {name: settings, configMap: {name: {{ $full }}}}
+    - {name: scripts, configMap: {name: {{ $full }}-scripts}}
+    {{- if .Values.demo.enabled }}
+    - {name: demo, secret: {secretName: {{ $full }}-demo, defaultMode: 0440, items: [{key: db-password, path: db-password}]}}
+    {{- end }}

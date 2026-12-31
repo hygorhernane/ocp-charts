@@ -1,0 +1,40 @@
+{{- $full := include "common.names.fullname" . -}}
+{{- define "ghost.setupPod" }}
+restartPolicy: Never
+{{ include "ghost.pod" . }}
+{{- with include "ghost.caStep" . }}
+initContainers: {{- . | nindent 2 }}
+{{- end }}
+containers:
+  # Ghost listens inside this pod only: nobody else can become the owner of the site.
+  - name: setup
+    {{- include "ghost.container" . | nindent 4 }}
+    command: [node, /scripts/setup.js]
+    {{- with include "ghost.envFrom" . }}
+    {{- . | nindent 4 }}
+    {{- end }}
+    env: {{- include "ghost.env" . | nindent 6 }}
+    resources: {{- include "ghost.resources" . | nindent 6 }}
+    volumeMounts:
+      {{- include "ghost.mounts" . | nindent 6 }}
+      - {name: content, mountPath: /var/lib/ghost}
+volumes:
+  {{- include "ghost.volumes" (dict "context" $ "admin" true) | nindent 2 }}
+  - {name: content, emptyDir: {}}
+{{- end }}
+{{- $spec := include "ghost.setupPod" . }}
+# Does something at the first installation only. The name changes with everything the Job runs with, so a change makes a new Job and no change keeps it.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $full | trunc 46 | trimSuffix "-" }}-setup-{{ list $spec (include "ghost.firstTime" .) (include "ghost.config" .) (.Files.Get "files/scripts/setup.js") (.Files.Get "files/scripts/lib.js") (.Files.Get "files/scripts/demo.js") | toString | sha256sum | trunc 8 }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "setup") | nindent 4 }}
+spec:
+  backoffLimit: 4
+  activeDeadlineSeconds: 1800
+  template:
+    metadata:
+      labels:
+        {{- include "common.labels.selector" (dict "context" $ "component" "setup") | nindent 8 }}
+        ghost-database: "true"
+    spec: {{- $spec | nindent 6 }}

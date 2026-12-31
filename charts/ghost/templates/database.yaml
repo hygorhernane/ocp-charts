@@ -1,0 +1,105 @@
+{{- if eq .Values.database.mode "bundled" }}
+{{- $v := .Values -}}{{- $full := include "common.names.fullname" . -}}{{- $name := printf "%s-db" $full -}}{{- $x := $v.monitoring.exporter -}}
+{{- $p := get (dict "small" (list "100m" "384Mi" "1Gi" "128M") "medium" (list "500m" "1536Mi" "2Gi" "1G") "large" (list "2" "5Gi" "7Gi" "4G")) $v.size -}}
+{{- /* Asks without a password: "access denied" also means that the server answers. A name that does not exist would fill the log with warnings. Over the network, which the first start does not open. */ -}}
+{{- $ping := list "mysqladmin" "--host=127.0.0.1" "--protocol=tcp" "--connect-timeout=4" "--user=root" "ping" | toJson }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $name }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "database") | nindent 4 }}
+spec:
+  replicas: 1
+  podManagementPolicy: Parallel      # so that a corrected setting also replaces a pod that never became ready
+  serviceName: {{ $name }}
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "database") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "common.labels.selector" (dict "context" $ "component" "database") | nindent 8 }}
+      {{- if $x.enabled }}
+      annotations: {checksum/metrics: {{ include "ghost.metricsSql" . | sha256sum | trunc 16 | quote }}}
+      {{- end }}
+    spec:
+      {{- include "ghost.pod" . | nindent 6 }}
+      terminationGracePeriodSeconds: 120
+      containers:
+        - name: mysql
+          image: {{ include "common.images.image" (dict "image" $v.database.image "context" $) }}
+          imagePullPolicy: {{ $v.database.image.pullPolicy }}
+          {{- include "common.security.container" . | nindent 10 }}
+          args:
+            - run-mysqld
+            - --innodb-buffer-pool-size={{ index $p 3 }}
+            - --innodb-redo-log-capacity=128M
+            - --performance-schema=OFF      # needs much memory
+            - --skip-log-bin                # one server, nobody to copy the changes to
+            - --mysqlx=OFF
+            - --ssl-ca=/tls/ca.crt
+            - --ssl-cert=/tls/tls.crt
+            - --ssl-key=/tls/tls.key
+            {{- if $x.enabled }}
+            - --init-file=/metrics/init.sql
+            {{- end }}
+          env:
+            - {name: MYSQL_DATABASE, value: {{ $v.database.name | quote }}}
+            - {name: MYSQL_USER, value: {{ $v.database.user | quote }}}
+            - {name: MYSQL_PASSWORD, valueFrom: {secretKeyRef: {name: {{ include "ghost.dbSecret" . }}, key: db-password}}}
+            - {name: MYSQL_ROOT_PASSWORD, valueFrom: {secretKeyRef: {name: {{ include "ghost.dbSecret" . }}, key: db-root-password}}}
+          ports: [{name: mysql, containerPort: 3306}]
+          startupProbe: {exec: {command: {{ $ping }}}, periodSeconds: 5, timeoutSeconds: 8, failureThreshold: 120}
+          readinessProbe: {exec: {command: {{ $ping }}}, periodSeconds: 10, timeoutSeconds: 8}
+          livenessProbe: {exec: {command: {{ $ping }}}, periodSeconds: 20, timeoutSeconds: 10, failureThreshold: 6}
+          resources:
+            {{- if $v.database.resources }}
+            {{- toYaml $v.database.resources | nindent 12 }}
+            {{- else }}
+            requests: {cpu: {{ index $p 0 | quote }}, memory: {{ index $p 1 }}}
+            limits: {memory: {{ index $p 2 }}}
+            {{- end }}
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/mysql}
+            - {name: tmp, mountPath: /tmp}
+            - {name: tmp, mountPath: /var/tmp}
+            - {name: settings, mountPath: /etc/my.cnf.d}
+            - {name: run, mountPath: /run/mysqld}
+            - {name: tls, mountPath: /tls, readOnly: true}
+            {{- if $x.enabled }}
+            - {name: metrics, mountPath: /metrics, readOnly: true}
+        - name: metrics
+          image: {{ include "common.images.image" (dict "image" $x.databaseImage "context" $) }}
+          imagePullPolicy: {{ $x.databaseImage.pullPolicy }}
+          {{- include "common.security.container" . | nindent 10 }}
+          args: ["--mysqld.address=127.0.0.1:3306", "--mysqld.username=exporter"]
+          env: [{name: MYSQLD_EXPORTER_PASSWORD, valueFrom: {secretKeyRef: {name: {{ $full }}-metrics, key: password}}}]
+          ports: [{name: metrics, containerPort: 9104}]
+          resources: {requests: {cpu: 10m, memory: 24Mi}, limits: {memory: 96Mi}}
+            {{- end }}
+      volumes:
+        - {name: tmp, emptyDir: {}}
+        - {name: settings, emptyDir: {}}
+        - {name: run, emptyDir: {}}
+        - {name: tls, secret: {secretName: {{ include "ghost.dbTlsSecret" . }}, defaultMode: 0440}}
+        {{- if $x.enabled }}
+        - {name: metrics, secret: {secretName: {{ $full }}-metrics, defaultMode: 0440, items: [{key: init.sql, path: init.sql}]}}
+        {{- end }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        labels: {{- include "common.labels.selector" (dict "context" $ "component" "database") | nindent 10 }}
+      spec:
+        accessModes: [{{ $v.persistence.database.accessMode }}]
+        {{- with $v.persistence.database.storageClass }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources: {requests: {storage: {{ $v.persistence.database.size }}}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "database") | nindent 4 }}
+spec:
+  ports: [{name: mysql, port: 3306, targetPort: 3306, protocol: TCP}]
+  selector: {{- include "common.labels.selector" (dict "context" $ "component" "database") | nindent 4 }}
+{{- end }}

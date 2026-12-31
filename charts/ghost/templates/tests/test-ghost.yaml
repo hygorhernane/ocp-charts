@@ -1,0 +1,32 @@
+{{- $full := include "common.names.fullname" . -}}
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ $full }}-test
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "test") | nindent 4 }}
+  annotations:
+    helm.sh/hook: test
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  restartPolicy: Never
+  {{- include "ghost.pod" . | nindent 2 }}
+  containers:
+    - name: test
+      {{- include "ghost.container" . | nindent 6 }}
+      command: [node, /scripts/test.js]
+      env:
+        - {name: SERVICE_URL, value: "http://{{ $full }}:8080"}
+        - {name: LOCAL_SCRIPTS, value: {{ .Values.ghost.localScripts | quote }}}
+        {{- with .Values.ghost.adminNetworks }}
+        # An address of the allowed networks. Pods can say this, visitors from outside cannot.
+        - {name: TEST_FROM, value: {{ first . | splitList "/" | first | quote }}}
+        {{- end }}
+      resources: {requests: {cpu: 20m, memory: 48Mi}, limits: {memory: 192Mi}}
+      volumeMounts:
+        - {name: tmp, mountPath: /tmp}
+        - {name: settings, mountPath: /opt/ghost/config.production.json, subPath: config.production.json, readOnly: true}
+        - {name: scripts, mountPath: /scripts, readOnly: true}
+  volumes:
+    - {name: tmp, emptyDir: {}}
+    - {name: settings, configMap: {name: {{ $full }}}}
+    - {name: scripts, configMap: {name: {{ $full }}-scripts}}

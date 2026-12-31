@@ -1,0 +1,66 @@
+{{- if .Values.demo.enabled }}
+{{- $name := printf "%s-demo" (include "common.names.fullname" .) -}}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $name }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "demo") | nindent 4 }}
+spec:
+  replicas: 1
+  podManagementPolicy: Parallel      # so that a corrected setting also replaces a pod that never became ready
+  serviceName: {{ $name }}
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "demo") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "common.labels.selector" (dict "context" $ "component" "demo") | nindent 8 }}
+      annotations: {checksum/example: {{ (.Files.Glob "files/demo/*").AsConfig | sha256sum | trunc 16 | quote }}}
+    spec:
+      {{- include "phpmyadmin.pod" . | nindent 6 }}
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: mariadb
+          image: {{ include "common.images.image" (dict "image" .Values.demo.image "context" $) }}
+          imagePullPolicy: {{ .Values.demo.image.pullPolicy }}
+          {{- include "common.security.container" . | nindent 10 }}
+          args: [mariadbd, --skip-log-error, --datadir=/var/lib/mysql/data, --socket=/run/mariadb/mariadb.sock, --innodb-buffer-pool-size=32M, --performance-schema=OFF, --tmpdir=/tmp]
+          env:
+            - {name: MARIADB_DATABASE, value: shop}
+            - {name: MARIADB_USER, value: shop}
+            - {name: MARIADB_PASSWORD_FILE, value: /secrets/db-password}
+            - {name: MARIADB_ROOT_PASSWORD_FILE, value: /secrets/db-root-password}
+            - {name: MARIADB_ROOT_HOST, value: localhost}
+            - {name: TMPDIR, value: /tmp}
+          ports: [{name: mariadb, containerPort: 3306}]
+          {{- include "phpmyadmin.mariadbProbes" . | nindent 10 }}
+          resources: {requests: {cpu: 50m, memory: 160Mi}, limits: {memory: 512Mi}}
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/mysql}
+            - {name: tmp, mountPath: /tmp}
+            - {name: run, mountPath: /run/mariadb}
+            - {name: secrets, mountPath: /secrets, readOnly: true}
+            - {name: example, mountPath: /docker-entrypoint-initdb.d, readOnly: true}
+      volumes:
+        - {name: data, emptyDir: {}}      # examples only: made again at every start
+        - {name: tmp, emptyDir: {}}
+        - {name: run, emptyDir: {}}
+        - {name: example, configMap: {name: {{ $name }}}}
+        - {name: secrets, secret: {secretName: {{ $name }}, defaultMode: 0440}}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "demo") | nindent 4 }}
+data:
+  {{- (.Files.Glob "files/demo/*").AsConfig | nindent 2 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "demo") | nindent 4 }}
+spec:
+  ports: [{name: mariadb, port: 3306, targetPort: mariadb}]
+  selector: {{- include "common.labels.selector" (dict "context" $ "component" "demo") | nindent 4 }}
+{{- end }}

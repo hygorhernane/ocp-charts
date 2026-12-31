@@ -1,0 +1,181 @@
+global:
+  imageRegistry: ""
+  imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+commonLabels: {}
+
+image:
+  registry: quay.io
+  repository: hygorhernane/ghost
+  tag: "6.85.2-2"
+  digest: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+## A first look: five example posts with tags, made at the first installation. Not for a site you want to keep.
+demo:
+  enabled: false
+
+size: small                      # small | medium | large: processor and memory of Ghost and of the bundled database
+resources: {}                    # Ghost's own, instead of those of the size
+
+ghost:
+  title: ""                      # empty: the chart's release name
+  description: ""
+  language: en                   # of the site: en, pt-BR, es ... (title, description, language, timezone and registration are set at the first installation; afterwards in Ghost's own Settings)
+  timezone: Etc/UTC              # America/Sao_Paulo ...
+  admin:                         # the owner. Made by the chart before the site opens, so that no stranger can do it
+    name: Administrator
+    email: ""                    # required: this is also the name to sign in with
+    existingSecret: ""           # key admin-password (10 characters or more); empty: generated and kept
+  ## Who may become a member of the site (comments, newsletters). none: nobody | invite: people you add | all: everybody; needs smtp, because Ghost sends the sign-in link by e-mail
+  registration: none
+  ## A new browser of an author has to type a code sent by e-mail. auto: when smtp is on
+  deviceVerification: auto       # auto | true | false
+  ## Only these addresses reach Ghost's administration (/ghost). Empty: everybody
+  adminNetworks: []              # [203.0.113.0/24]
+  trustedProxies: []             # proxies in front of the router or ingress (addresses or networks), so that Ghost sees the visitor's address
+  ## Scripts for sign-up, search and comments: from this site (true) or from the public CDN jsDelivr (false)
+  localScripts: true
+  ## Off: nothing of this leaves the cluster
+  updateCheck: false             # asks ghost.org for new versions and notices
+  socialWeb: false               # the site as an account on Mastodon and others; runs through ghost.org. First installation only
+  gravatar: false                # pictures of authors and members from gravatar.com
+  indexNow: false                # tells search engines about new posts
+  smtp:
+    enabled: false               # invitations, new passwords, codes, sign-in links. Newsletters to many people need Mailgun, in Ghost's Settings
+    host: ""
+    port: 587
+    security: starttls           # starttls | ssl | none
+    username: ""
+    existingSecret: ""           # key smtp-password
+    from: ""                     # empty: the administrator's address
+  config: {}                     # more of Ghost's own settings (docs.ghost.org/config), for example {imageOptimization: {resize: true}}
+  envFrom: []                    # more settings from Secrets, with __ between the levels, for example a key bulkEmail__mailgun__apiKey
+
+database:
+  mode: bundled                  # bundled: MySQL 8.4 in one pod | external. Ghost supports MySQL 8 only, not MariaDB
+  name: ghost
+  user: ghost
+  existingSecret: ""             # bundled: keys db-password and db-root-password; empty: generated and kept
+  tls:                           # bundled: the connection is always encrypted and checked
+    existingSecret: ""           # keys ca.crt, tls.crt, tls.key; empty: made by the chart for 10 years, and kept
+  image:
+    registry: quay.io
+    repository: sclorg/mysql-84-c10s
+    tag: "20261216"
+    digest: ""
+    pullPolicy: IfNotPresent
+  resources: {}
+  external:
+    host: ""
+    port: 3306
+    existingSecret: ""           # key db-password
+    tls: true                    # encrypted, and the server's certificate and name are checked
+
+persistence:
+  content:                       # pictures, files, themes
+    storageClass: ""
+    accessMode: ReadWriteOnce
+    size: 10Gi
+    existingClaim: ""
+  database:
+    storageClass: ""
+    accessMode: ReadWriteOnce
+    size: 8Gi
+  backup:
+    storageClass: ""
+    accessMode: ReadWriteOnce
+    size: 10Gi
+
+backup:
+  enabled: false                 # posts, members, settings, pictures and themes in one file, by a schedule, while the site runs. Also makes the CronJob for restoring, which never runs by itself
+  schedule: "40 2 * * *"
+  keep: 7                        # older ones are deleted
+  restore: latest                # what the restore Job takes: latest, or the name of a backup such as 2027-01-31T024000Z
+
+objectStorage:                   # a copy of every backup in a bucket (S3)
+  enabled: false
+  endpoint: ""                   # empty: Amazon
+  region: us-east-1
+  bucket: ""
+  prefix: ""                     # folder; empty: <namespace>/<name>
+  existingSecret: ""             # a Secret made by an ObjectBucketClaim (OpenShift Data Foundation) fits
+  accessKeyKey: AWS_ACCESS_KEY_ID          # the names of the keys inside the Secret
+  secretKeyKey: AWS_SECRET_ACCESS_KEY
+
+## Certificate authorities of your own (database, mail server, bucket), besides the public ones. The ConfigMap's keys must end in .crt or .pem.
+trustedCA:
+  existingConfigMap: ""
+
+requestTimeoutSeconds: 120       # for one request; uploads and imports take long
+uploadMaxSize: 100M              # pictures, videos, themes, imports
+
+nginx:
+  image:
+    registry: quay.io
+    repository: hygorhernane/nginx
+    tag: "1.30-1"
+    digest: ""
+    pullPolicy: IfNotPresent
+  resources:
+    requests: {cpu: 10m, memory: 32Mi}
+    limits: {memory: 128Mi}
+
+exposure:
+  type: auto                     # route on OpenShift, ingress elsewhere; or none
+  host: ""                       # required unless type is none
+  annotations: {}
+  tls:
+    enabled: true
+    termination: edge
+  ingress:
+    className: ""
+    tlsSecretName: ""
+
+networkPolicy:
+  enabled: true                  # only the web page is reachable from outside the release
+  ## Who may open the site. Empty: everybody. Entries as in a NetworkPolicy, for OpenShift's router:
+  ## [{namespaceSelector: {matchLabels: {policy-group.network.openshift.io/ingress: ""}}}]
+  from: []
+
+monitoring:
+  exporter:
+    enabled: false               # numbers of nginx (port 9113) and of the bundled database (port 9104) for Prometheus
+    image:
+      registry: quay.io
+      repository: hygorhernane/nginx-exporter
+      tag: "1.5.5-1"
+      digest: ""
+      pullPolicy: IfNotPresent
+    databaseImage:
+      registry: quay.io
+      repository: hygorhernane/mysqld-exporter
+      tag: "0.21.0-2"
+      digest: ""
+      pullPolicy: IfNotPresent
+  serviceMonitor:
+    enabled: false               # needs exporter.enabled and the Prometheus Operator
+    interval: 30s
+  rules:
+    enabled: false               # alerts: site down, database down, disks almost full, backup failed or missing; from the cluster's own metrics
+    backupMaxAgeHours: 30        # with a backup every day
+  dashboards:
+    enabled: false               # a Grafana dashboard in a ConfigMap, found by its label; needs exporter.enabled
+    labels: {grafana_dashboard: "1"}
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+## restricted-v2 compatible; leave the IDs empty on OpenShift. Plain Kubernetes: fsGroup: 65532.
+podSecurityContext: {}
+containerSecurityContext:
+  readOnlyRootFilesystem: true
+
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

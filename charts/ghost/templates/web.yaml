@@ -1,0 +1,111 @@
+{{- $v := .Values -}}{{- $full := include "common.names.fullname" . -}}
+# One pod: Ghost cannot run in two. At an update the old one stops first.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "web") | nindent 4 }}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "web") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "common.labels.selector" (dict "context" $ "component" "web") | nindent 8 }}
+        ghost-database: "true"
+        {{- with $v.commonLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      annotations:
+        checksum/config: {{ list (include "ghost.config" .) (pick $v "ghost" "database" "trustedCA" "uploadMaxSize" "requestTimeoutSeconds" "monitoring" | toJson) (.Files.Get "files/nginx-site.conf") (.Files.Get "files/scripts/wait.js") (.Files.Get "files/scripts/lib.js") | toString | sha256sum | trunc 32 | quote }}
+        {{- with $v.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- include "ghost.pod" . | nindent 6 }}
+      {{- with $v.affinity }}
+      affinity: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      terminationGracePeriodSeconds: 60
+      initContainers:
+        {{- with include "ghost.caStep" . }}
+        {{- . | nindent 8 }}
+        {{- end }}
+        - name: wait
+          {{- include "ghost.container" . | nindent 10 }}
+          command: [node, /scripts/wait.js]
+          env: {{- include "ghost.env" . | nindent 12 }}
+          resources: {requests: {cpu: 10m, memory: 64Mi}, limits: {memory: 256Mi}}
+          volumeMounts: {{- include "ghost.mounts" . | nindent 12 }}
+      containers:
+        - name: ghost
+          {{- include "ghost.container" . | nindent 10 }}
+          {{- with include "ghost.envFrom" . }}
+          {{- . | nindent 10 }}
+          {{- end }}
+          env: {{- include "ghost.env" . | nindent 12 }}
+          # Through nginx, which knows the site's name. An update of the database's tables may take long: 20 minutes.
+          startupProbe: {httpGet: {path: /readyz, port: 8080}, periodSeconds: 3, timeoutSeconds: 5, failureThreshold: 400}
+          readinessProbe: {httpGet: {path: /readyz, port: 8080}, periodSeconds: 10, timeoutSeconds: 5}
+          livenessProbe: {httpGet: {path: /readyz, port: 8080}, periodSeconds: 20, timeoutSeconds: 15, failureThreshold: 6}
+          lifecycle: {preStop: {sleep: {seconds: 5}}}      # requests on their way still arrive
+          resources: {{- include "ghost.resources" . | nindent 12 }}
+          volumeMounts:
+            {{- include "ghost.mounts" . | nindent 12 }}
+            - {name: content, mountPath: /var/lib/ghost}
+        - name: nginx
+          image: {{ include "common.images.image" (dict "image" $v.nginx.image "context" $) }}
+          imagePullPolicy: {{ $v.nginx.image.pullPolicy }}
+          {{- include "common.security.container" . | nindent 10 }}
+          ports: [{name: http, containerPort: 8080}]
+          readinessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 5}
+          livenessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 20}
+          lifecycle: {preStop: {sleep: {seconds: 5}}}
+          resources: {{- toYaml $v.nginx.resources | nindent 12 }}
+          volumeMounts:
+            - {name: web, mountPath: /etc/nginx/conf.d, readOnly: true}
+            - {name: tmp-nginx, mountPath: /tmp}
+        {{- if $v.monitoring.exporter.enabled }}
+        - name: metrics
+          image: {{ include "common.images.image" (dict "image" $v.monitoring.exporter.image "context" $) }}
+          imagePullPolicy: {{ $v.monitoring.exporter.image.pullPolicy }}
+          {{- include "common.security.container" . | nindent 10 }}
+          args: ["--nginx.scrape-uri=http://127.0.0.1:8081/stub_status", "--web.listen-address=:9113"]
+          ports: [{name: metrics, containerPort: 9113}]
+          resources: {requests: {cpu: 5m, memory: 16Mi}, limits: {memory: 64Mi}}
+        {{- end }}
+      volumes:
+        {{- include "ghost.volumes" (dict "context" $ "admin" false) | nindent 8 }}
+        - {name: content, persistentVolumeClaim: {claimName: {{ include "ghost.contentClaim" . }}}}
+        - {name: web, configMap: {name: {{ $full }}-web}}
+        - {name: tmp-nginx, emptyDir: {}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "web") | nindent 4 }}
+spec:
+  ports: [{name: http, port: 8080, targetPort: http, protocol: TCP}]
+  selector: {{- include "common.labels.selector" (dict "context" $ "component" "web") | nindent 4 }}
+{{- $claims := dict }}
+{{- if not $v.persistence.content.existingClaim }}{{ $_ := set $claims "content" $v.persistence.content }}{{ end }}
+{{- if $v.backup.enabled }}{{ $_ := set $claims "backup" $v.persistence.backup }}{{ end }}
+{{- range $n, $c := $claims }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $full }}-{{ $n }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" $n) | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: [{{ $c.accessMode }}]
+  {{- with $c.storageClass }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources: {requests: {storage: {{ $c.size }}}}
+{{- end }}

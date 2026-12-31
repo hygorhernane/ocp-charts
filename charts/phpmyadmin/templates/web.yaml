@@ -1,0 +1,141 @@
+{{- $v := .Values -}}{{- $full := include "common.names.fullname" . -}}
+{{- $p := get (dict "small" (list "50m" "128Mi" "1Gi") "medium" (list "250m" "512Mi" "2Gi") "large" (list "1" "1Gi" "4Gi")) $v.size -}}
+{{- $probe := list "php" "-n" "-r" "exit(@fsockopen('127.0.0.1', 9000, $n, $e, 3) ? 0 : 1);" | toJson -}}
+{{- $image := eq (include "phpmyadmin.codeVolume" .) "image" -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "web") | nindent 4 }}
+spec:
+  replicas: {{ ternary (int $v.ha.replicas) 1 $v.ha.enabled }}
+  strategy: {type: RollingUpdate, rollingUpdate: {maxUnavailable: 0, maxSurge: 1}}
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "web") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "common.labels.selector" (dict "context" $ "component" "web") | nindent 8 }}
+        {{- with $v.commonLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      annotations:
+        checksum/config: {{ list (include "phpmyadmin.settings" .) (omit $v "resources" "podAnnotations" "exposure" "networkPolicy" "serviceAccount" "demo" | toJson) ((.Files.Glob "files/{nginx-*,scripts/*}").AsConfig) (include "phpmyadmin.url" .) | join "|" | sha256sum | trunc 32 }}
+        {{- with $v.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- include "phpmyadmin.pod" . | nindent 6 }}
+      {{- with $v.affinity }}
+      affinity: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- if $v.ha.enabled }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "web") | nindent 14 }}
+      {{- end }}
+      terminationGracePeriodSeconds: 60
+      {{- if or (not $image) (include "phpmyadmin.hasCa" .) (ne $v.database.mode "none") }}
+      initContainers:
+        {{- if include "phpmyadmin.hasCa" . }}
+        - name: authorities
+          {{- include "phpmyadmin.container" . | nindent 10 }}
+          command: [/usr/bin/php, -n, /scripts/authorities.php]
+          resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 128Mi}}
+          volumeMounts:
+            - {name: ca, mountPath: /ca}
+            - {name: scripts, mountPath: /scripts, readOnly: true}
+            {{- if $v.trustedCA.existingConfigMap }}
+            - {name: ca-own, mountPath: /ca-sources/own, readOnly: true}
+            {{- end }}
+            {{- if $v.trustedCA.openshift }}
+            - {name: ca-openshift, mountPath: /ca-sources/openshift, readOnly: true}
+            {{- end }}
+        {{- end }}
+        {{- if not $image }}
+        - name: copy-code
+          {{- include "phpmyadmin.container" . | nindent 10 }}
+          command: [/usr/bin/php, -n, /scripts/copy.php]
+          volumeMounts: [{name: code, mountPath: /code}, {name: scripts, mountPath: /scripts, readOnly: true}]
+          resources: {requests: {cpu: 50m, memory: 32Mi}, limits: {memory: 256Mi}}
+        {{- end }}
+        {{- if ne $v.database.mode "none" }}
+        - name: storage
+          {{- include "phpmyadmin.container" . | nindent 10 }}
+          command: [/usr/bin/php, /scripts/storage.php]
+          resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 128Mi}}
+          volumeMounts: {{- include "phpmyadmin.mounts" . | nindent 12 }}
+        {{- end }}
+      {{- end }}
+      containers:
+        - name: phpmyadmin
+          {{- include "phpmyadmin.container" . | nindent 10 }}
+          env: [{name: PMA_BLOWFISH_SECRET_FILE, value: /secrets/encryption-key}]
+          startupProbe: {exec: {command: {{ $probe }}}, periodSeconds: 2, timeoutSeconds: 5, failureThreshold: 30}
+          readinessProbe: {exec: {command: {{ $probe }}}, periodSeconds: 10, timeoutSeconds: 5}
+          livenessProbe: {exec: {command: {{ $probe }}}, periodSeconds: 30, timeoutSeconds: 10, failureThreshold: 4}
+          lifecycle: {preStop: {sleep: {seconds: 10}}}      # requests on their way still arrive
+          resources:
+            {{- if $v.resources }}
+            {{- toYaml $v.resources | nindent 12 }}
+            {{- else }}
+            requests: {cpu: {{ index $p 0 | quote }}, memory: {{ index $p 1 }}}
+            limits: {memory: {{ index $p 2 }}}
+            {{- end }}
+          volumeMounts:
+            {{- include "phpmyadmin.mounts" . | nindent 12 }}
+            - {name: web, mountPath: /etc/php-fpm.d/zzzz-chart.conf, subPath: php-fpm-pool, readOnly: true}
+        - name: nginx
+          image: {{ include "common.images.image" (dict "image" $v.nginx.image "context" $) }}
+          imagePullPolicy: {{ $v.nginx.image.pullPolicy }}
+          {{- include "common.security.container" . | nindent 10 }}
+          ports: [{name: http, containerPort: 8080}]
+          readinessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 5}
+          livenessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 20}
+          lifecycle: {preStop: {sleep: {seconds: 8}}}
+          resources: {requests: {cpu: 10m, memory: 16Mi}, limits: {memory: 256Mi}}
+          volumeMounts:
+            - {name: web, mountPath: /etc/nginx/conf.d, readOnly: true}
+            - {name: code, mountPath: /app, readOnly: true}
+            - {name: tmp-nginx, mountPath: /tmp}
+        {{- if $v.monitoring.exporter.enabled }}
+        - name: metrics
+          image: {{ include "common.images.image" (dict "image" $v.monitoring.exporter.image "context" $) }}
+          imagePullPolicy: {{ $v.monitoring.exporter.image.pullPolicy }}
+          {{- include "common.security.container" . | nindent 10 }}
+          args: ["--nginx.scrape-uri=http://127.0.0.1:8081/stub_status", "--web.listen-address=:9113"]
+          ports: [{name: metrics, containerPort: 9113}]
+          resources: {requests: {cpu: 5m, memory: 16Mi}, limits: {memory: 64Mi}}
+        {{- end }}
+      volumes:
+        {{- include "phpmyadmin.volumes" . | nindent 8 }}
+        - {name: tmp-nginx, emptyDir: {}}
+        {{- if $image }}
+        - {name: code, image: {reference: {{ include "common.images.image" (dict "image" $v.image "context" $) }}, pullPolicy: {{ $v.image.pullPolicy }}}}
+        {{- else }}
+        - {name: code, emptyDir: {}}
+        {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "web") | nindent 4 }}
+spec:
+  ports: [{name: http, port: 8080, targetPort: http, protocol: TCP}]
+  selector: {{- include "common.labels.selector" (dict "context" $ "component" "web") | nindent 4 }}
+{{- if $v.ha.enabled }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "web") | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "web") | nindent 6 }}
+{{- end }}

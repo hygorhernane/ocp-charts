@@ -1,0 +1,167 @@
+## Option names follow CONVENTIONS.md at the repository root.
+
+global:
+  imageRegistry: ""
+  imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+commonLabels: {}
+
+## phpMyAdmin and PHP-FPM.
+image:
+  registry: quay.io
+  repository: hygorhernane/phpmyadmin-fpm
+  tag: "5.2.3-3"
+  digest: ""                     # pin in production; wins over tag
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+size: small                      # small, medium or large: resources and number of PHP workers; explicit resources win
+resources: {}                    # the PHP container
+
+demo:
+  enabled: false                 # a MariaDB with an example shop, ready in the list
+  image:
+    registry: registry.access.redhat.com
+    repository: hi/mariadb
+    tag: "11.8"
+    digest: ""
+    pullPolicy: IfNotPresent
+
+ha:
+  enabled: false                 # several pods; they share in cache.* who is signed in
+  replicas: 2
+
+## The databases that everybody finds. People sign in with a database user of their own; no passwords here.
+servers: []
+#  - name: Shop
+#    host: shop-db.shop.svc
+#    port: 3306
+#    sslMode: verify-full        # disable (default) | require: encrypted | verify-full: encrypted, and certificate and name are checked,
+#                                # against trustedCA and the public authorities
+#    databases: [shop]           # show these only, for example [shop, 'test%']; not a protection, the rights of the database user are
+
+phpmyadmin:
+  allowRoot: false               # may people sign in as root?
+  allowedNetworks: []            # visitors from these addresses only, for example [10.20.0.0/16]; empty: from everywhere
+  trustedProxies: []             # proxies in front of the router or ingress (addresses or networks), so that the visitor's address is right
+  anyServerPattern: ""           # lets people type another server, if its name matches: '^[a-z0-9-]+\.shop\.svc$'
+  sessionMinutes: 30             # signed out after so long without a click
+  language: en                   # for browsers that ask for a language phpMyAdmin does not have
+  config: {}                     # any setting of phpMyAdmin by its name, for example {MaxRows: 100}
+  existingSecret: ""             # your own instead of generated values: encryption-key (32 characters); with database.mode=bundled
+                                 # db-password and db-root-password; with the bundled cache cache-password
+
+## Where phpMyAdmin keeps what people save: queries, searches, favourites, settings. The databases themselves are in "servers".
+database:
+  mode: none                     # none: nothing is kept | bundled: a MariaDB pod | external: a database on a server of yours
+  name: phpmyadmin
+  user: phpmyadmin
+  external:
+    host: ""
+    port: 3306
+    existingSecret: ""           # key db-password
+    tls: false                   # encrypted, and the certificate is checked
+  image:
+    registry: registry.access.redhat.com
+    repository: hi/mariadb
+    tag: "11.8"
+    digest: ""
+    pullPolicy: IfNotPresent
+  resources:
+    requests: {cpu: 50m, memory: 160Mi}
+    limits: {memory: 512Mi}
+
+## Who is signed in. Never holds database passwords: they stay in the browser's cookie, encrypted.
+cache:
+  mode: auto                     # auto: bundled with ha.enabled, else none | bundled: a Valkey pod | external | none: inside the pod
+  external:
+    host: ""
+    port: 6379
+    existingSecret: ""           # key cache-password; empty: no password
+  image:
+    registry: quay.io
+    repository: hygorhernane/valkey
+    tag: "9.2.2-3"
+    digest: ""
+    pullPolicy: IfNotPresent
+  resources:
+    requests: {cpu: 20m, memory: 32Mi}
+    limits: {memory: 128Mi}
+
+php:
+  uploadMaxSize: 64M             # largest file to import
+  memoryLimit: 512M
+  maxChildren: 0                 # PHP workers per pod; 0: from size (5, 15, 30)
+requestTimeoutSeconds: 600       # longest import, export or query
+
+nginx:
+  image:
+    registry: quay.io
+    repository: hygorhernane/nginx
+    tag: "1.30-1"
+    digest: ""
+    pullPolicy: IfNotPresent
+
+## How nginx gets phpMyAdmin's files. auto: straight from the image where the cluster can do that (OpenShift 4.20+, Kubernetes 1.35+), else a copy at start.
+codeVolume:
+  type: auto                     # auto | image | copy
+
+trustedCA:
+  existingConfigMap: ""          # certificate authorities of your own; keys that end in .crt or .pem. On OpenShift, openshift-service-ca.crt has
+                                 # the authority of the certificates that Services get
+  openshift: false               # also those of OpenShift's cluster-wide proxy settings
+
+persistence:
+  database: {storageClass: "", size: 1Gi}      # with database.mode=bundled
+
+exposure:
+  type: auto                     # route on OpenShift, ingress elsewhere; or none
+  host: ""                       # required unless type is none
+  annotations: {}
+  tls:
+    enabled: true
+    termination: edge
+  ingress:
+    className: ""
+    tlsSecretName: ""
+
+networkPolicy:
+  enabled: true                  # only the web page is reachable
+  ## Who may open the page. Empty: everybody. Entries as in a NetworkPolicy, for OpenShift's router:
+  ## [{namespaceSelector: {matchLabels: {policy-group.network.openshift.io/ingress: ""}}}]
+  from: []
+
+monitoring:
+  exporter:
+    enabled: false               # numbers of nginx for Prometheus (port 9113)
+    image:
+      registry: quay.io
+      repository: hygorhernane/nginx-exporter
+      tag: "1.5.5-1"
+      digest: ""
+      pullPolicy: IfNotPresent
+  serviceMonitor:
+    enabled: false               # needs exporter.enabled and the Prometheus Operator
+    interval: 30s
+  rules:
+    enabled: false               # alerts: page down, saved queries or sign-ins not available, disk almost full; from the cluster's own metrics
+  dashboards:
+    enabled: false               # a Grafana dashboard in a ConfigMap, found by its label; needs exporter.enabled
+    labels: {grafana_dashboard: "1"}
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+## restricted-v2 compatible; leave the IDs empty on OpenShift. Plain Kubernetes: fsGroup: 65532.
+podSecurityContext: {}
+containerSecurityContext:
+  readOnlyRootFilesystem: true
+
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

@@ -1,0 +1,57 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- $v := .Values }}{{ $full := include "common.names.fullname" . }}
+# Ports are numbers, not names: with a name, OpenShift 5.0's network let other ports of the pod through.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $) | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $) | nindent 6 }}
+  policyTypes: [Ingress]      # nothing may come in, except what the policies below allow
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $full }}-web
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "web") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "web") | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - ports: [{port: 8080, protocol: TCP}]
+      {{- with $v.networkPolicy.from }}
+      from:
+        {{- toYaml . | nindent 8 }}
+        - podSelector:      # helm test
+            matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "test") | nindent 14 }}
+      {{- end }}
+    {{- if $v.monitoring.exporter.enabled }}
+    - ports: [{port: 9113, protocol: TCP}]
+    {{- end }}
+{{- $inner := dict }}
+{{- if eq $v.database.mode "bundled" }}{{ $_ := set $inner "db" (dict "component" "database" "port" 3306 "from" (list "web")) }}{{ end }}
+{{- if eq (include "phpmyadmin.cache" .) "bundled" }}{{ $_ := set $inner "cache" (dict "component" "cache" "port" 6379 "from" (list "web")) }}{{ end }}
+{{- if $v.demo.enabled }}{{ $_ := set $inner "demo" (dict "component" "demo" "port" 3306 "from" (list "web" "test")) }}{{ end }}
+{{- range $n, $x := $inner }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $full }}-{{ $n }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" $x.component) | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" $x.component) | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        {{- range $x.from }}
+        - podSelector:
+            matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" .) | nindent 14 }}
+        {{- end }}
+      ports: [{port: {{ $x.port }}, protocol: TCP}]
+{{- end }}
+{{- end }}

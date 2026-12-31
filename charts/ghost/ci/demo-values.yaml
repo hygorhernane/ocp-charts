@@ -1,0 +1,7 @@
+# A first look: example posts, administrator admin@example.com with a generated password.
+demo: {enabled: true}
+exposure: {host: blog.example.com}
+ghost:
+  title: City news
+  description: What happens in our city
+  admin: {email: admin@example.com}

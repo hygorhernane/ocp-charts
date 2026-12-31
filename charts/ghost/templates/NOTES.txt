@@ -1,0 +1,31 @@
+{{- $full := include "common.names.fullname" . -}}{{- $v := .Values -}}{{- $ns := .Release.Namespace -}}{{- $g := $v.ghost -}}
+Ghost is being installed in namespace {{ $ns }}. The first start takes two to eight minutes: the database makes its tables, and that depends on the disk.
+
+Site:            {{ if $v.exposure.host }}{{ include "ghost.url" . }}{{ else }}kubectl -n {{ $ns }} port-forward svc/{{ $full }} 8080{{ end }}
+Administration:  {{ include "ghost.url" . }}/ghost
+E-mail:          {{ $g.admin.email }}
+Password:        kubectl -n {{ $ns }} get secret {{ include "ghost.secret" . }} -o jsonpath='{.data.admin-password}' | base64 -d
+                 (the one of the first installation; when you change it in Ghost, this Secret stays as it is)
+
+Check:           helm test {{ .Release.Name }} -n {{ $ns }}
+{{- if not $g.smtp.enabled }}
+
+No e-mail: invitations, new passwords and sign-in links for members need ghost.smtp. New browsers are not asked for a code.
+{{- end }}
+{{- if eq $g.registration "none" }}
+Members:         nobody can sign up (ghost.registration at the first installation; now in Settings > Access)
+{{- end }}
+{{- if not $g.adminNetworks }}
+The administration is open to every address. Think about ghost.adminNetworks.
+{{- end }}
+{{- if $v.backup.enabled }}
+{{- $cron := include "ghost.cronName" . }}
+
+Backup now:      kubectl -n {{ $ns }} create job {{ $cron }}-now --from=cronjob/{{ $cron }}-backup
+Restore:         kubectl -n {{ $ns }} scale deployment {{ $full }} --replicas=0
+                 kubectl -n {{ $ns }} create job {{ $cron }}-restore-now --from=cronjob/{{ $cron }}-restore
+                 kubectl -n {{ $ns }} scale deployment {{ $full }} --replicas=1
+{{- else }}
+
+No backups: set backup.enabled=true.
+{{- end }}

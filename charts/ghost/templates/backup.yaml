@@ -1,0 +1,71 @@
+{{- if .Values.backup.enabled }}
+{{- $v := .Values -}}{{- $full := include "common.names.fullname" . -}}{{- $cron := include "ghost.cronName" . -}}{{- $o := $v.objectStorage -}}
+{{- $labels := include "common.labels.standard" (dict "context" $ "component" "backup") }}
+{{- range $what := list "backup" "restore" }}
+{{- $isBackup := eq $what "backup" }}
+---
+{{- if not $isBackup }}
+# Never runs by itself: kubectl create job <name> --from=cronjob/{{ $cron }}-restore
+{{- end }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $cron }}-{{ $what }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  schedule: {{ $v.backup.schedule | quote }}
+  suspend: {{ not $isBackup }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    metadata:
+      labels: {{- $labels | nindent 8 }}
+    spec:
+      backoffLimit: {{ ternary 3 0 $isBackup }}
+      template:
+        metadata:
+          labels:
+            {{- $labels | nindent 12 }}
+            ghost-database: "true"
+        spec:
+          restartPolicy: Never
+          {{- include "ghost.pod" $ | nindent 10 }}
+          {{- if $isBackup }}
+          affinity:      # on the node of Ghost, whose volume this pod reads
+            podAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - topologyKey: kubernetes.io/hostname
+                  labelSelector:
+                    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "web") | nindent 22 }}
+          {{- end }}
+          {{- $bucket := "" }}
+          {{- if $o.enabled }}
+          {{- $bucket = include "ghost.bucketStep" (dict "context" $ "what" (ternary "put" "get" $isBackup)) }}
+          {{- end }}
+          {{- $copy := include "ghost.copyStep" (dict "context" $ "what" (ternary "dump" "load" $isBackup)) }}
+          {{- $ca := include "ghost.caStep" $ }}
+          {{- if or $ca $bucket }}
+          initContainers:
+            {{- with $ca }}
+            {{- . | nindent 12 }}
+            {{- end }}
+            {{- if and $isBackup $bucket }}
+            {{- $copy | nindent 12 }}
+            {{- else if $bucket }}
+            {{- $bucket | nindent 12 }}
+            {{- end }}
+          {{- end }}
+          containers:
+            {{- if and $isBackup $bucket }}
+            {{- $bucket | nindent 12 }}
+            {{- else }}
+            {{- $copy | nindent 12 }}
+            {{- end }}
+          volumes:
+            {{- include "ghost.volumes" (dict "context" $ "admin" false) | nindent 12 }}
+            - {name: content, persistentVolumeClaim: {claimName: {{ include "ghost.contentClaim" $ }}}}
+            - {name: backup, persistentVolumeClaim: {claimName: {{ $full }}-backup}}
+{{- end }}
+{{- end }}

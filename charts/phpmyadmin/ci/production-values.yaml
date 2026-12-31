@@ -1,0 +1,32 @@
+# Tested profile: several pods, checked certificates, saved queries, own network only, monitoring.
+size: medium
+ha:
+  enabled: true
+exposure:
+  host: phpmyadmin.example.com
+servers:
+  - name: Shop
+    host: shop-db.shop.svc
+    sslMode: verify-full
+    databases: [shop]
+  - name: Accounts
+    host: accounts-db.finance.svc
+    sslMode: require
+phpmyadmin:
+  allowedNetworks: [10.0.0.0/8]
+  sessionMinutes: 15
+  config:
+    MaxRows: 100
+database:
+  mode: bundled
+trustedCA:
+  existingConfigMap: company-ca
+monitoring:
+  exporter:
+    enabled: true
+  serviceMonitor:
+    enabled: true
+  rules:
+    enabled: true
+  dashboards:
+    enabled: true

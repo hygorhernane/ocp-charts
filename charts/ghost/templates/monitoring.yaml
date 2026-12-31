@@ -1,0 +1,97 @@
+{{- $full := include "common.names.fullname" . -}}{{- $m := .Values.monitoring -}}{{- $ns := .Release.Namespace -}}{{- $v := .Values -}}{{- $cron := include "ghost.cronName" . -}}
+{{- if $m.exporter.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}-metrics
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "metrics") | nindent 4 }}
+spec:
+  clusterIP: None
+  ports: [{name: metrics, port: 9113, targetPort: 9113, protocol: TCP}]
+  selector: {{- include "common.labels.selector" (dict "context" $ "component" "web") | nindent 4 }}
+{{- if eq $v.database.mode "bundled" }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}-db-metrics
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "metrics") | nindent 4 }}
+spec:
+  clusterIP: None
+  ports: [{name: metrics, port: 9104, targetPort: 9104, protocol: TCP}]
+  selector: {{- include "common.labels.selector" (dict "context" $ "component" "database") | nindent 4 }}
+{{- end }}
+{{- end }}
+{{- if $m.serviceMonitor.enabled }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "metrics") | nindent 4 }}
+spec:
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "metrics") | nindent 6 }}
+  endpoints: [{port: metrics, interval: {{ $m.serviceMonitor.interval }}}]
+{{- end }}
+{{- if $m.rules.enabled }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "metrics") | nindent 4 }}
+spec:
+  groups:
+    - name: {{ $full }}
+      rules:
+        - alert: GhostDown
+          expr: {{ printf "kube_deployment_status_replicas_available{namespace=%q,deployment=%q} < 1" $ns $full | quote }}
+          for: 5m
+          labels: {severity: critical}
+          annotations: {summary: "Ghost {{ $full }} does not answer"}
+        {{- if eq $v.database.mode "bundled" }}
+        - alert: GhostDatabaseDown
+          expr: {{ printf "kube_statefulset_status_replicas_ready{namespace=%q,statefulset=\"%s-db\"} < 1" $ns $full | quote }}
+          for: 5m
+          labels: {severity: critical}
+          annotations: {summary: "Ghost {{ $full }}: the database does not answer"}
+        {{- end }}
+        {{- range $name, $x := dict "Content" (list true (include "ghost.contentClaim" .)) "Database" (list (eq $v.database.mode "bundled") (printf "data-%s-db-0" $full)) "Backup" (list $v.backup.enabled (printf "%s-backup" $full)) }}
+        {{- if index $x 0 }}
+        - alert: Ghost{{ $name }}VolumeAlmostFull
+          expr: {{ printf "kubelet_volume_stats_available_bytes{namespace=%q,persistentvolumeclaim=%q} / kubelet_volume_stats_capacity_bytes < 0.15" $ns (index $x 1) | quote }}
+          for: {{ ternary "0s" "10m" (eq $name "Backup") }}
+          labels: {severity: warning}
+          annotations: {summary: "Ghost {{ $full }}: less than 15% of the volume {{ index $x 1 }} is free"}
+        {{- end }}
+        {{- end }}
+        {{- if $v.backup.enabled }}
+        - alert: GhostBackupFailed
+          expr: {{ printf "max by (job_name) (kube_job_status_failed{namespace=%q,job_name=~\"%s-backup-.+\"}) > 0" $ns $cron | quote }}
+          labels: {severity: warning}
+          annotations: {summary: "Ghost {{ $full }}: the backup {{ "{{ $labels.job_name }}" }} failed"}
+        - alert: GhostBackupTooOld
+          expr: {{ printf "time() - max(kube_cronjob_status_last_successful_time{namespace=%q,cronjob=\"%s-backup\"}) > %d * 3600" $ns $cron (int $m.rules.backupMaxAgeHours) | quote }}
+          labels: {severity: critical}
+          annotations: {summary: "Ghost {{ $full }}: the last good backup is older than {{ $m.rules.backupMaxAgeHours }} hours"}
+        # The rule above knows no time as long as there has never been a good one.
+        - alert: GhostBackupMissing
+          expr: {{ printf "max by (cronjob) (kube_cronjob_info{namespace=%q,cronjob=\"%s-backup\"}) unless max by (cronjob) (kube_cronjob_status_last_successful_time{namespace=%q})" $ns $cron $ns | quote }}
+          for: {{ $m.rules.backupMaxAgeHours }}h
+          labels: {severity: critical}
+          annotations: {summary: "Ghost {{ $full }}: there has never been a good backup"}
+        {{- end }}
+{{- end }}
+{{- if $m.dashboards.enabled }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-dashboard
+  labels:
+    {{- include "common.labels.standard" (dict "context" $ "component" "metrics") | nindent 4 }}
+    {{- toYaml $m.dashboards.labels | nindent 4 }}
+data:
+  {{ $full }}.json: {{ .Files.Get "files/dashboard.json" | toJson }}
+{{- end }}

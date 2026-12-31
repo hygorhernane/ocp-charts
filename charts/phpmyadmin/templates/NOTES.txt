@@ -1,0 +1,23 @@
+{{- $full := include "common.names.fullname" . -}}{{- $v := .Values -}}
+phpMyAdmin is being installed in namespace {{ .Release.Namespace }}. It is ready in about half a minute.
+
+Web:        {{ default (printf "kubectl -n %s port-forward svc/%s 8080, then http://localhost:8080" .Release.Namespace $full) (include "phpmyadmin.url" .) }}
+Sign-in:    with a user of the database server{{ if not $v.phpmyadmin.allowRoot }}; root is refused (phpmyadmin.allowRoot){{ end }}
+{{- if $v.demo.enabled }}
+Demo:       choose "Example shop"; user shop, password:
+            kubectl -n {{ .Release.Namespace }} get secret {{ $full }}-demo -o jsonpath='{.data.db-password}' | base64 -d
+{{- end }}
+
+Check:      helm test {{ .Release.Name }} -n {{ .Release.Namespace }}
+Who came:   kubectl -n {{ .Release.Namespace }} logs deploy/{{ $full }} -c phpmyadmin | grep -E "user (authenticated|denied)"
+{{- $plain := list }}{{ range $v.servers }}{{ if eq (default "disable" .sslMode) "disable" }}{{ $plain = append $plain .name }}{{ end }}{{ end }}
+{{- with $plain }}
+
+Not encrypted: the connections to {{ join ", " . }}. Set sslMode: verify-full (or require) for these servers if they can do it.
+{{- end }}
+{{- if not $v.phpmyadmin.allowedNetworks }}
+
+This is a door to your databases. Think about phpmyadmin.allowedNetworks, so that only your own network can open it.
+{{- end }}
+
+Your databases must let phpMyAdmin in: their network policies need to allow pods with the label app.kubernetes.io/instance={{ .Release.Name }} of this namespace.
