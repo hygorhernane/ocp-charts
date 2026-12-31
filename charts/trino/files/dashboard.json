@@ -1,0 +1,415 @@
+{
+ "uid": "ocp-charts-trino",
+ "title": "Trino",
+ "schemaVersion": 39,
+ "version": 1,
+ "editable": true,
+ "refresh": "30s",
+ "time": {
+  "from": "now-3h",
+  "to": "now"
+ },
+ "tags": [
+  "ocp-charts"
+ ],
+ "templating": {
+  "list": [
+   {
+    "name": "datasource",
+    "type": "datasource",
+    "query": "prometheus",
+    "label": "Data source"
+   },
+   {
+    "name": "namespace",
+    "type": "query",
+    "label": "Namespace",
+    "datasource": {
+     "type": "prometheus",
+     "uid": "${datasource}"
+    },
+    "query": "label_values(trino_node_name_CoordinatorNodeManager_ActiveWorkerCount, namespace)",
+    "refresh": 2,
+    "sort": 1
+   },
+   {
+    "name": "service",
+    "type": "query",
+    "label": "Service",
+    "datasource": {
+     "type": "prometheus",
+     "uid": "${datasource}"
+    },
+    "query": "label_values(trino_node_name_CoordinatorNodeManager_ActiveWorkerCount{namespace=\"$namespace\"}, service)",
+    "refresh": 2,
+    "sort": 1
+   }
+  ]
+ },
+ "panels": [
+  {
+   "id": 1,
+   "title": "Workers",
+   "type": "stat",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "${datasource}"
+   },
+   "gridPos": {
+    "h": 4,
+    "w": 6,
+    "x": 0,
+    "y": 0
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none"
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "max(trino_node_name_CoordinatorNodeManager_ActiveWorkerCount{namespace=\"$namespace\",service=\"$service\"})",
+     "legendFormat": ""
+    }
+   ],
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ]
+    },
+    "colorMode": "value",
+    "graphMode": "none"
+   }
+  },
+  {
+   "id": 2,
+   "title": "Running queries",
+   "type": "stat",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "${datasource}"
+   },
+   "gridPos": {
+    "h": 4,
+    "w": 6,
+    "x": 6,
+    "y": 0
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none"
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "sum(trino_execution_name_QueryManager_RunningQueries{namespace=\"$namespace\",service=\"$service\"})",
+     "legendFormat": ""
+    }
+   ],
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ]
+    },
+    "colorMode": "value",
+    "graphMode": "none"
+   }
+  },
+  {
+   "id": 3,
+   "title": "Waiting queries",
+   "type": "stat",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "${datasource}"
+   },
+   "gridPos": {
+    "h": 4,
+    "w": 6,
+    "x": 12,
+    "y": 0
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none"
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "sum(trino_execution_name_QueryManager_QueuedQueries{namespace=\"$namespace\",service=\"$service\"})",
+     "legendFormat": ""
+    }
+   ],
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ]
+    },
+    "colorMode": "value",
+    "graphMode": "none"
+   }
+  },
+  {
+   "id": 4,
+   "title": "Memory for queries in use",
+   "type": "stat",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "${datasource}"
+   },
+   "gridPos": {
+    "h": 4,
+    "w": 6,
+    "x": 18,
+    "y": 0
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percentunit"
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "max(trino_memory_type_ClusterMemoryPool_name_general_ReservedDistributedBytes{namespace=\"$namespace\",service=\"$service\"}) / max(trino_memory_type_ClusterMemoryPool_name_general_TotalDistributedBytes{namespace=\"$namespace\",service=\"$service\"})",
+     "legendFormat": ""
+    }
+   ],
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ]
+    },
+    "colorMode": "value",
+    "graphMode": "none"
+   }
+  },
+  {
+   "id": 5,
+   "title": "Queries",
+   "type": "timeseries",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "${datasource}"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 12,
+    "x": 0,
+    "y": 4
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none"
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "sum(trino_execution_name_QueryManager_RunningQueries{namespace=\"$namespace\",service=\"$service\"})",
+     "legendFormat": "running"
+    },
+    {
+     "refId": "B",
+     "expr": "sum(trino_execution_name_QueryManager_QueuedQueries{namespace=\"$namespace\",service=\"$service\"})",
+     "legendFormat": "waiting"
+    }
+   ]
+  },
+  {
+   "id": 6,
+   "title": "Failed queries in 5 minutes",
+   "type": "timeseries",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "${datasource}"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 12,
+    "x": 12,
+    "y": 4
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none"
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "sum(increase(trino_execution_name_QueryManager_UserErrorFailures{namespace=\"$namespace\",service=\"$service\"}[5m]))",
+     "legendFormat": "mistake in the question"
+    },
+    {
+     "refId": "B",
+     "expr": "sum(increase(trino_execution_name_QueryManager_InternalFailures{namespace=\"$namespace\",service=\"$service\"}[5m]))",
+     "legendFormat": "Trino"
+    },
+    {
+     "refId": "C",
+     "expr": "sum(increase(trino_execution_name_QueryManager_ExternalFailures{namespace=\"$namespace\",service=\"$service\"}[5m]))",
+     "legendFormat": "a database behind Trino"
+    },
+    {
+     "refId": "D",
+     "expr": "sum(increase(trino_execution_name_QueryManager_InsufficientResourcesFailures{namespace=\"$namespace\",service=\"$service\"}[5m]))",
+     "legendFormat": "limit reached"
+    }
+   ]
+  },
+  {
+   "id": 7,
+   "title": "Memory for queries, by node",
+   "type": "timeseries",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "${datasource}"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 12,
+    "x": 0,
+    "y": 12
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "bytes"
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "trino_memory_type_MemoryPool_name_general_ReservedBytes{namespace=\"$namespace\",service=\"$service\"}",
+     "legendFormat": "{{pod}}"
+    }
+   ]
+  },
+  {
+   "id": 8,
+   "title": "Processors, by node",
+   "type": "timeseries",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "${datasource}"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 12,
+    "x": 12,
+    "y": 12
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none"
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "sum by (pod) (rate(container_cpu_usage_seconds_total{namespace=\"$namespace\",container=\"trino\"}[5m]) * on (pod) group_left() max by (pod) (up{namespace=\"$namespace\",service=\"$service\"}))",
+     "legendFormat": "{{pod}}"
+    }
+   ]
+  },
+  {
+   "id": 9,
+   "title": "Parts of queries, by node",
+   "type": "timeseries",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "${datasource}"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 12,
+    "x": 0,
+    "y": 20
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none"
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "trino_execution_name_SqlTaskManager_ActiveTasksCount{namespace=\"$namespace\",service=\"$service\"}",
+     "legendFormat": "{{pod}}"
+    }
+   ]
+  },
+  {
+   "id": 10,
+   "title": "Data read",
+   "type": "timeseries",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "${datasource}"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 6,
+    "x": 12,
+    "y": 20
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "Bps"
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "sum(rate(trino_execution_name_QueryManager_ConsumedInputBytes{namespace=\"$namespace\",service=\"$service\"}[5m]))",
+     "legendFormat": "read"
+    }
+   ]
+  },
+  {
+   "id": 11,
+   "title": "Put on disk for lack of memory",
+   "type": "timeseries",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "${datasource}"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 6,
+    "x": 18,
+    "y": 20
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "Bps"
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "rate(trino_spiller_name_SpillerStats_TotalSpilledBytes{namespace=\"$namespace\",service=\"$service\"}[5m])",
+     "legendFormat": "{{pod}}"
+    }
+   ]
+  }
+ ]
+}

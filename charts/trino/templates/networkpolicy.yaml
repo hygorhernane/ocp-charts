@@ -1,0 +1,43 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- $shift := eq (include "common.capabilities.isOpenShift" .) "true" -}}{{- $public := ne (include "common.exposure.type" .) "none" -}}{{- $numbers := .Values.monitoring.serviceMonitor.enabled -}}
+{{- range $role := ternary (list "coordinator" "worker") (list "coordinator") (eq (include "trino.hasWorkers" $) "true") }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "trino.base" $ }}-{{ $role }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" $role) | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" $role) | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    # Numbers, not port names: with a name, OpenShift 5.0's network let other ports of the pod through.
+    - from:
+        {{- if eq $role "worker" }}
+        - podSelector:
+            matchLabels:
+              {{- include "common.labels.selector" (dict "context" $) | nindent 14 }}
+              trino-node: "true"
+        {{- else if $.Values.networkPolicy.from }}
+        {{- toYaml $.Values.networkPolicy.from | nindent 8 }}
+        - podSelector:
+            matchLabels: {{- include "common.labels.selector" (dict "context" $) | nindent 14 }}
+        {{- else }}
+        - podSelector: {}
+        {{- end }}
+        {{- if $shift }}
+        {{- if and $public (eq $role "coordinator") }}
+        - namespaceSelector: {matchLabels: {policy-group.network.openshift.io/ingress: ""}}      # the router
+        {{- end }}
+        {{- if $numbers }}
+        - namespaceSelector: {matchLabels: {network.openshift.io/policy-group: monitoring}}      # Prometheus
+        {{- end }}
+        {{- end }}
+      ports: [{port: 8443, protocol: TCP}]
+    {{- if and (not $shift) (or (and $public (eq $role "coordinator")) $numbers) }}
+    # Elsewhere nobody knows the names of the ingress controller's and Prometheus' namespaces: open. Trino asks everybody for a password.
+    - ports: [{port: 8443, protocol: TCP}]
+    {{- end }}
+{{- end }}
+{{- end }}

@@ -1,0 +1,154 @@
+## Option names follow CONVENTIONS.md at the repository root.
+
+global:
+  imageRegistry: ""
+  imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+commonLabels: {}
+
+image:
+  registry: quay.io
+  repository: hygorhernane/trino
+  tag: "484-1"
+  digest: ""                     # pin in production; wins over tag
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+## Every node, the coordinator and each worker: small 2Gi, medium 8Gi, large 32Gi. Java's memory and the limits for queries follow it, or follow the
+## memory limit in coordinator.resources and workers.resources.
+size: small
+
+demo:
+  enabled: false                 # the catalog tpch with made-up orders, and a Job that asks it a question; as secure as without it
+
+## The places Trino reads from and writes to. Values of "secrets" come from Secrets of this namespace and never reach a ConfigMap.
+## A change restarts all nodes, and running queries end.
+catalogs: {}
+# sales:
+#   properties:
+#     connector.name: postgresql
+#     connection-url: jdbc:postgresql://sales-db:5432/sales
+#   secrets:
+#     connection-user: {name: sales-db, key: username}
+#     connection-password: {name: sales-db, key: password}
+
+trino:
+  environment: production        # a name for this installation: small letters, digits and _
+  ## Secret with the keys admin-password, metrics-user (always trino-metrics), metrics-password, stop-password and internal-secret
+  ## (32 characters or more). Empty: generated and kept.
+  existingSecret: ""
+  config: {}                     # any other setting of config.properties, for all nodes, for example {query.max-run-time: 2h}
+  logLevels: {io.trino: INFO}
+  files: {}                      # more files for /etc/trino, for example event-listener.properties. Passwords as ${ENV:NAME}, never in clear
+  envFrom: []                    # where those NAMEs come from: [{secretRef: {name: my-secret}}]
+
+coordinator:
+  resources: {}                  # explicit resources win over size
+  config: {}
+
+workers:
+  replicas: 2                    # 0: one node for everything, for small use. From 1 on, the coordinator only plans
+  resources: {}
+  config: {}
+  stopMinutes: 10                # a worker that must go takes no new work and finishes its parts of queries, at most this long
+  autoscaling:
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 6
+    targetCPUUtilizationPercentage: 70
+
+auth:
+  adminUser: admin               # may do everything
+  ## More accounts with a password, for people and programs. The Secret has the key password. A new password counts after about two minutes.
+  ## [{name: grafana, admin: false, existingSecret: trino-grafana}]
+  accounts: []
+  groups: {}                     # {analysts: [ana, grafana]}: for the rules below
+  authenticated: none            # what everybody else who signs in may do with the catalogs that no rule in access.catalogs names: none | read | write
+  oidc:                          # the company sign-in, for the web page, the command line and JDBC. Accounts with a password still work for programs
+    issuer: ""                   # https://keycloak.example.com/realms/main
+    clientId: trino              # its redirect address is https://<host>/oauth2/callback
+    existingSecret: ""           # key oidc-client-secret
+    scopes: [openid, profile, email]
+    usernameClaim: preferred_username        # must be a name that people cannot change themselves
+    adminUsers: []               # names that may do everything
+
+access:
+  ## Who may use which catalog; the first rule that fits counts. Without users and groups a rule is for everybody.
+  ## [{catalog: sales, groups: [analysts], allow: read}]      allow: none | read | write
+  catalogs: []
+  ## More sections of Trino's rights file: schemas, tables, functions, procedures, impersonation and so on, as in its documentation.
+  ## Administrators always come first. A change counts after about two minutes, without a restart.
+  rules: {}
+
+spill:                           # big queries put data on disk before they fail for lack of memory. Encrypted
+  enabled: true
+  size: 10Gi                     # per node, from the disk of the Kubernetes node
+
+faultTolerance:                  # a query survives the loss of a worker. Needs objectStorage. Short queries become slower
+  enabled: false
+  policy: task                   # task: repeats only the lost parts, for long queries | query: repeats the whole query, for many short ones
+
+objectStorage:                   # a bucket (S3) for the intermediate results of faultTolerance
+  enabled: false
+  endpoint: ""                   # empty: Amazon
+  region: us-east-1
+  bucket: ""
+  prefix: ""                     # folder; empty: <namespace>/<name>
+  existingSecret: ""             # empty: the rights of the service account, on Amazon
+  accessKeyKey: AWS_ACCESS_KEY_ID          # the names of the keys inside the Secret
+  secretKeyKey: AWS_SECRET_ACCESS_KEY
+
+## HTTPS is always on, also between the nodes.
+tls:
+  ## Secret with tls.crt, tls.key and ca.crt (cert-manager makes one). The README lists the names it must have. Empty: the chart makes its own.
+  existingSecret: ""
+  extraHosts: []                 # further names for the chart's own certificate
+
+## Certificate authorities of your own for databases, buckets and the company sign-in, besides the public ones.
+trustedCA:
+  existingConfigMap: ""          # keys that end in .crt or .pem
+  openshift: false               # also those of OpenShift's cluster-wide proxy settings
+
+exposure:                        # a public address for the web page and programs
+  type: none                     # auto: route on OpenShift, ingress elsewhere
+  host: ""
+  annotations: {}
+  tls:
+    enabled: true
+    destinationCA: ""            # with tls.existingSecret on OpenShift: the authority of that certificate (PEM), for the router
+  ingress:
+    className: ""
+    tlsSecretName: ""
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+## restricted-v2 compatible; leave the IDs empty on OpenShift.
+podSecurityContext: {}
+containerSecurityContext:
+  readOnlyRootFilesystem: true
+
+networkPolicy:
+  enabled: true
+  ## Who may connect to the coordinator. Empty: every pod of the same namespace. Nobody else reaches the workers. Entries as in a NetworkPolicy,
+  ## for example [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: reports}}}]
+  from: []
+
+monitoring:
+  serviceMonitor:
+    enabled: false               # needs the Prometheus Operator. It signs in with an account that can only read these numbers and the state of the nodes
+    interval: 30s
+  rules:
+    enabled: false               # alerts: down, workers or numbers missing, failing or waiting queries, full memory, restarts
+  dashboards:
+    enabled: false               # a Grafana dashboard in a ConfigMap, found by its label
+    labels: {grafana_dashboard: "1"}
+
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

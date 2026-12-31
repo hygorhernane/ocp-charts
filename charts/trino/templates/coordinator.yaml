@@ -1,0 +1,51 @@
+{{- $full := include "common.names.fullname" . -}}{{- $d := dict "context" $ "role" "coordinator" -}}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "trino.base" . }}-coordinator
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "coordinator") | nindent 4 }}
+spec:
+  replicas: 1                    # Trino has exactly one coordinator
+  podManagementPolicy: Parallel
+  serviceName: {{ include "trino.nodes" . }}
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "coordinator") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "common.labels.standard" (dict "context" $ "component" "coordinator") | nindent 8 }}
+        trino-node: "true"
+      annotations: {{- include "trino.annotations" $d | nindent 8 }}
+    spec:
+      {{- include "trino.pod" . | nindent 6 }}
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: trino
+          {{- include "trino.node" $d | nindent 10 }}
+      volumes: {{- include "trino.volumes" $d | nindent 8 }}
+---
+# For people and programs.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "coordinator") | nindent 4 }}
+spec:
+  ports: [{name: https, port: 8443, targetPort: 8443, protocol: TCP}]
+  selector: {{- include "common.labels.selector" (dict "context" $ "component" "coordinator") | nindent 4 }}
+---
+# The names under which the nodes find each other, also while they start and stop.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "trino.nodes" . }}
+  labels:
+    {{- include "common.labels.standard" (dict "context" $) | nindent 4 }}
+    trino-service: nodes
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  ports: [{name: https, port: 8443, targetPort: 8443, protocol: TCP}]
+  selector:
+    {{- include "common.labels.selector" (dict "context" $) | nindent 4 }}
+    trino-node: "true"

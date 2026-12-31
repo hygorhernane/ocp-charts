@@ -56,6 +56,13 @@ Base Images.
 | [qdrant](charts/qdrant) | Qdrant 1.21, finds things by their meaning for AI search and assistants, one or several servers, never open | 0.1.0 |
 | [influxdb](charts/influxdb) | InfluxDB 2.10, a database for numbers over time, with accounts, buckets and backups | 0.1.0 |
 | [zookeeper](charts/zookeeper) | Apache ZooKeeper 3.9, one or several servers, for Solr, ClickHouse, HBase and others | 0.1.0 |
+| [phpmyadmin](charts/phpmyadmin) | phpMyAdmin 5.2, prepared servers, checked certificates, several pods, saved queries | 0.1.0 |
+| [ghost](charts/ghost) | Ghost 6.85 with MySQL 8.4, blog and newsletters, owner made at installation, backups with a copy in a bucket, nothing loaded from other companies | 0.1.0 |
+| [step-ca](charts/step-ca) | step-ca 0.31, a certificate authority of your own with ACME, for certificates inside your network | 0.1.0 |
+| [clickhouse](charts/clickhouse) | ClickHouse 26.3, a database for analytics: one server, or shards and copies with ClickHouse Keeper | 0.1.0 |
+| [vaultwarden](charts/vaultwarden) | Vaultwarden 1.38, a password safe for teams that works with the Bitwarden apps, nobody can sign up alone, with backup and restore | 0.1.0 |
+| [zitadel](charts/zitadel) | ZITADEL 4.23, one sign-in for all applications (OpenID Connect, SAML, passkeys), several pods, a guard for its master key, backup and restore | 0.1.0 |
+| [trino](charts/trino) | Trino 484, SQL questions across databases and data lakes, with sign-in, rights and workers that follow the load | 0.1.0 |
 
 Coming next: openDesk. See the [roadmap](https://github.com/hygorhernane/ocp-charts/issues).
 

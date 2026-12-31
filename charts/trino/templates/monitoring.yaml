@@ -1,0 +1,101 @@
+{{- $v := .Values -}}{{- $full := include "common.names.fullname" . -}}{{- $base := include "trino.base" . -}}{{- $nodes := include "trino.nodes" . -}}{{- $ns := .Release.Namespace -}}
+{{- if $v.monitoring.serviceMonitor.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $) | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "common.labels.selector" (dict "context" $) | nindent 6 }}
+      trino-service: nodes
+  endpoints:
+    - port: https
+      scheme: https
+      path: /metrics
+      interval: {{ $v.monitoring.serviceMonitor.interval }}
+      # Trino has more than 8,000 numbers for each node. These are the ones that the alerts and the dashboard use.
+      params:
+        "name[]":
+          {{- range $n := list "RunningQueries" "QueuedQueries" "CompletedQueries" "InternalFailures" "ExternalFailures" "InsufficientResourcesFailures" "UserErrorFailures" "ConsumedInputBytes" }}
+          - trino_execution_name_QueryManager_{{ $n }}
+          {{- end }}
+          - trino_execution_name_SqlTaskManager_ActiveTasksCount
+          - trino_node_name_CoordinatorNodeManager_ActiveWorkerCount
+          - trino_memory_name_ClusterMemoryManager_QueriesKilledDueToOutOfMemory
+          - trino_memory_type_ClusterMemoryPool_name_general_ReservedDistributedBytes
+          - trino_memory_type_ClusterMemoryPool_name_general_TotalDistributedBytes
+          - trino_memory_type_MemoryPool_name_general_ReservedBytes
+          - trino_spiller_name_SpillerStats_TotalSpilledBytes
+      basicAuth:
+        username: {name: {{ include "trino.secret" . }}, key: metrics-user}
+        password: {name: {{ include "trino.secret" . }}, key: metrics-password}
+      tlsConfig:
+        ca: {secret: {name: {{ include "trino.tlsSecret" . }}, key: ca.crt}}
+        serverName: {{ include "trino.host" . }}
+{{- end }}
+{{- if $v.monitoring.rules.enabled }}
+{{- $s := printf "namespace=%q,service=%q" $ns $nodes }}{{- $pods := printf "namespace=%q,pod=~\"%s-(coordinator|worker)-[0-9]+\",container=\"trino\"" $ns $base }}
+{{- $failed := printf "sum(increase(trino_execution_name_QueryManager_InternalFailures{%s}[15m])) + sum(increase(trino_execution_name_QueryManager_ExternalFailures{%s}[15m]))" $s $s }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $) | nindent 4 }}
+spec:
+  groups:
+    - name: {{ $full }}
+      rules:
+        - alert: TrinoDown
+          expr: {{ printf "kube_statefulset_status_replicas_ready{namespace=%q,statefulset=\"%s-coordinator\"} < 1" $ns $base | quote }}
+          for: 3m
+          labels: {severity: critical}
+          annotations: {summary: "Trino {{ $full }}: the coordinator is not running, so nobody can ask anything"}
+        - alert: TrinoNumbersMissing
+          expr: {{ printf "sum(up{%s}) == 0 or absent(up{%s})" $s $s | quote }}
+          for: 10m
+          labels: {severity: warning}
+          annotations: {summary: "Trino {{ $full }}: its numbers cannot be read, so most of the other alerts are blind"}
+        {{- if include "trino.hasWorkers" . }}
+        - alert: TrinoWorkersMissing
+          expr: {{ printf "max(trino_node_name_CoordinatorNodeManager_ActiveWorkerCount{%s}) < max(kube_statefulset_replicas{namespace=%q,statefulset=\"%s-worker\"})" $s $ns $base | quote }}
+          for: {{ add 5 $v.workers.stopMinutes }}m      # longer than an orderly stop takes
+          labels: {severity: warning}
+          annotations: {summary: "Trino {{ $full }}: the coordinator sees fewer workers than there should be"}
+        {{- end }}
+        - alert: TrinoQueriesFail
+          expr: {{ printf "(%s) > 3 and (%s) > 0.05 * sum(increase(trino_execution_name_QueryManager_CompletedQueries{%s}[15m]))" $failed $failed $s | quote }}
+          labels: {severity: warning}
+          annotations: {summary: "Trino {{ $full }}: more than 5% of the queries of the last 15 minutes failed through Trino or a database behind it, not through a mistake in the question"}
+        - alert: TrinoQueriesTooLarge
+          expr: {{ printf "sum(increase(trino_execution_name_QueryManager_InsufficientResourcesFailures{%s}[15m])) > 0" $s | quote }}
+          labels: {severity: warning}
+          annotations: {summary: "Trino {{ $full }}: queries were ended because they reached a limit of memory, disk or time"}
+        - alert: TrinoQueriesWait
+          expr: {{ printf "sum(trino_execution_name_QueryManager_QueuedQueries{%s}) > 0" $s | quote }}
+          for: 10m
+          labels: {severity: warning}
+          annotations: {summary: "Trino {{ $full }}: queries have been waiting for 10 minutes; more workers would help"}
+        - alert: TrinoMemoryFull
+          expr: {{ printf "sum(increase(trino_memory_name_ClusterMemoryManager_QueriesKilledDueToOutOfMemory{%s}[15m])) > 0" $s | quote }}
+          labels: {severity: warning}
+          annotations: {summary: "Trino {{ $full }}: a node had no memory left for queries, and Trino ended one to make room; more workers or fewer large queries at once would help"}
+        - alert: TrinoRestarts
+          expr: {{ printf "sum(increase(kube_pod_container_status_restarts_total{%s}[30m])) > 1" $pods | quote }}
+          labels: {severity: warning}
+          annotations: {summary: "Trino {{ $full }}: its nodes were restarted more than once in 30 minutes, often for lack of memory"}
+{{- end }}
+{{- if $v.monitoring.dashboards.enabled }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-dashboard
+  labels:
+    {{- include "common.labels.standard" (dict "context" $) | nindent 4 }}
+    {{- toYaml $v.monitoring.dashboards.labels | nindent 4 }}
+data:
+  {{ $full }}.json: {{ .Files.Get "files/dashboard.json" | toJson }}
+{{- end }}

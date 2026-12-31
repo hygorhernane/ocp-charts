@@ -1,0 +1,21 @@
+{{- if .Values.demo.enabled }}
+{{- $spec := print (.Files.Get "files/scripts/demo.sh") (.Files.Get "files/scripts/ask.sh") (include "trino.client" .) (include "trino.pod" .) }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "trino.base" . }}-demo-{{ $spec | sha256sum | trunc 8 }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "demo") | nindent 4 }}
+spec:
+  backoffLimit: 4
+  template:
+    metadata:
+      labels: {{- include "common.labels.standard" (dict "context" $ "component" "demo") | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      {{- include "trino.pod" . | nindent 6 }}
+      containers:
+        - name: demo
+          {{- include "trino.client" . | nindent 10 }}
+          command: [bash, /scripts/demo.sh]
+      volumes: {{- include "trino.clientVolumes" . | nindent 8 }}
+{{- end }}

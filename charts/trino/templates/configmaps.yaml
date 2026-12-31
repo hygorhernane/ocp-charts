@@ -1,0 +1,61 @@
+{{- include "trino.validate" . -}}
+{{- $v := .Values -}}{{- $full := include "common.names.fullname" . -}}
+{{- range $role := ternary (list "coordinator" "workers") (list "coordinator") (eq (include "trino.hasWorkers" .) "true") }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-{{ $role }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" $role) | nindent 4 }}
+data:
+  {{- include "trino.settings" (dict "context" $ "role" $role) | nindent 2 }}
+{{- end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-catalogs
+  labels: {{- include "common.labels.standard" (dict "context" $) | nindent 4 }}
+data:
+  {{- include "trino.catalogFiles" . | trim | nindent 2 }}
+---
+# Read again every few seconds: changes count without a restart.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-rights
+  labels: {{- include "common.labels.standard" (dict "context" $) | nindent 4 }}
+data:
+  rules.json: |
+    {{- include "trino.rules" . | nindent 4 }}
+  {{- if $v.auth.groups }}
+  groups.txt: |
+    {{- range $g, $m := $v.auth.groups }}
+    {{ $g }}:{{ join "," $m }}
+    {{- end }}
+  {{- end }}
+  {{- if $v.auth.oidc.issuer }}
+  {{- $taken := list "trino-stop" "trino-metrics" (regexQuoteMeta $v.auth.adminUser) }}
+  {{- range $v.auth.accounts }}{{ $taken = append $taken (regexQuoteMeta .name) }}{{ end }}
+  # Nobody becomes an account of the chart, such as the administrator, by having its name in the company sign-in.
+  names.json: |
+    {{- toPrettyJson (dict "rules" (list (dict "pattern" (printf "(?i)(%s)" (join "|" $taken)) "allow" false) (dict "pattern" "(.+)"))) | nindent 4 }}
+  {{- end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-scripts
+  labels: {{- include "common.labels.standard" (dict "context" $) | nindent 4 }}
+data:
+  {{- (.Files.Glob "files/scripts/*").AsConfig | nindent 2 }}
+{{- if $v.trustedCA.openshift }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-trusted-ca
+  labels:
+    {{- include "common.labels.standard" (dict "context" $) | nindent 4 }}
+    config.openshift.io/inject-trusted-cabundle: "true"      # OpenShift fills it
+{{- end }}

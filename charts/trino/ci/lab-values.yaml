@@ -1,0 +1,4 @@
+# Tested profile: a coordinator and two small workers.
+demo: {enabled: true}
+workers: {replicas: 2}
+spill: {size: 2Gi}

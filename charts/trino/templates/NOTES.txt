@@ -1,0 +1,30 @@
+{{- $full := include "common.names.fullname" . -}}{{- $ns := .Release.Namespace -}}
+Trino {{ .Chart.AppVersion }} is being installed in namespace {{ $ns }}: {{ if .Values.workers.autoscaling.enabled }}a coordinator and {{ .Values.workers.autoscaling.minReplicas }} to {{ .Values.workers.autoscaling.maxReplicas }} workers{{ else if include "trino.hasWorkers" . }}a coordinator and {{ .Values.workers.replicas }} worker(s){{ else }}one node for everything{{ end }}.
+
+Address:   https://{{ include "trino.host" . }}:8443    programs need the certificate ca.crt from the Secret {{ include "trino.tlsSecret" . }}
+{{- if ne (include "common.exposure.type" .) "none" }}
+Web page:  https://{{ .Values.exposure.host }}
+{{- else }}
+Web page:  kubectl -n {{ $ns }} port-forward svc/{{ $full }} 8443    then https://localhost:8443
+{{- end }}
+User:      {{ .Values.auth.adminUser }}
+Password:  kubectl -n {{ $ns }} get secret {{ include "trino.secret" . }} -o jsonpath='{.data.admin-password}' | base64 -d
+
+Check:     helm test {{ .Release.Name }} -n {{ $ns }}
+{{- if .Values.demo.enabled }}
+
+Demo: the catalog tpch has made-up orders in several sizes, for example SELECT * FROM tpch.sf1.orders LIMIT 10.
+A Job has already asked a question:  kubectl -n {{ $ns }} logs -l app.kubernetes.io/instance={{ .Release.Name }},app.kubernetes.io/component=demo
+{{- else if not .Values.catalogs }}
+
+There is nothing to ask yet: describe your databases in catalogs.
+{{- end }}
+{{- if and .Values.networkPolicy.enabled (not .Values.networkPolicy.from) }}
+
+Only pods of this namespace may connect{{ if ne (include "common.exposure.type" .) "none" }}, besides the public address{{ end }}. For others, set networkPolicy.from.
+{{- end }}
+{{- if or (not .Values.trino.existingSecret) (not .Values.tls.existingSecret) }}
+
+With Argo CD or another tool that only renders the chart, set trino.existingSecret and tls.existingSecret: generated values would
+change on every sync.
+{{- end }}

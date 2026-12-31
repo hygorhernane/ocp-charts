@@ -1,0 +1,26 @@
+# Tested profile, with smaller memory: a database outside, accounts, groups and rights, lost workers survived with a bucket, a public address, monitoring.
+size: medium
+catalogs:
+  sales:
+    properties:
+      connector.name: postgresql
+      connection-url: jdbc:postgresql://sales-db:5432/sales
+    secrets:
+      connection-user: {name: sales-db, key: username}
+      connection-password: {name: sales-db, key: password}
+workers: {replicas: 3}
+auth:
+  accounts:
+    - {name: ana, existingSecret: trino-ana}
+    - {name: grafana, existingSecret: trino-grafana}
+  groups: {analysts: [ana]}
+access:
+  catalogs:
+    - {catalog: sales, groups: [analysts], allow: read}
+faultTolerance: {enabled: true}
+objectStorage: {enabled: true, endpoint: https://s3.example.com, bucket: trino, existingSecret: trino-s3}
+exposure: {type: auto, host: trino.example.com, annotations: {nginx.ingress.kubernetes.io/backend-protocol: HTTPS}}      # for Kubernetes with ingress-nginx
+monitoring:
+  serviceMonitor: {enabled: true}
+  rules: {enabled: true}
+  dashboards: {enabled: true}

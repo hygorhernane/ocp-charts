@@ -1,0 +1,65 @@
+{{- if include "trino.hasWorkers" . }}
+{{- $v := .Values -}}{{- $w := $v.workers -}}{{- $name := printf "%s-worker" (include "trino.base" .) -}}{{- $d := dict "context" $ "role" "workers" -}}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $name }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "worker") | nindent 4 }}
+spec:
+  {{- if not $w.autoscaling.enabled }}
+  replicas: {{ $w.replicas }}
+  {{- end }}
+  podManagementPolicy: Parallel
+  serviceName: {{ include "trino.nodes" . }}
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "worker") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "common.labels.standard" (dict "context" $ "component" "worker") | nindent 8 }}
+        trino-node: "true"
+      annotations: {{- include "trino.annotations" $d | nindent 8 }}
+    spec:
+      {{- include "trino.pod" . | nindent 6 }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "worker") | nindent 14 }}
+      terminationGracePeriodSeconds: {{ add 60 (mul 60 $w.stopMinutes) }}
+      containers:
+        - name: trino
+          {{- include "trino.node" $d | nindent 10 }}
+          lifecycle: {preStop: {exec: {command: [bash, /scripts/stop.sh]}}}
+      volumes: {{- include "trino.volumes" $d | nindent 8 }}
+{{- if or $w.autoscaling.enabled (gt (int $w.replicas) 1) }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $name }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "worker") | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "worker") | nindent 6 }}
+{{- end }}
+{{- if $w.autoscaling.enabled }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ $name }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "worker") | nindent 4 }}
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: StatefulSet, name: {{ $name }}}
+  minReplicas: {{ $w.autoscaling.minReplicas }}
+  maxReplicas: {{ $w.autoscaling.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: {type: Utilization, averageUtilization: {{ $w.autoscaling.targetCPUUtilizationPercentage }}}
+{{- end }}
+{{- end }}
