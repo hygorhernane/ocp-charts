@@ -1,0 +1,48 @@
+# Tested profile: own Secret, three pods, database outside, mail, backup to a volume and a bucket, metrics, alerts and traces.
+size: medium
+exposure:
+  host: id.example.com
+zitadel:
+  existingSecret: zitadel-keys
+  organization: Example Ltd
+  admin:
+    email: admin@example.com
+  requireMfa: true
+  jsonLogs: true
+  smtp:
+    enabled: true
+    host: smtp.example.com
+    username: zitadel
+    existingSecret: zitadel-smtp
+    from: id@example.com
+  config:
+    ZITADEL_OIDC_DEFAULTACCESSTOKENLIFETIME: 1h
+ha:
+  enabled: true
+  replicas: 3
+database:
+  mode: external
+  external:
+    host: postgresql.example.com
+    existingSecret: zitadel-db
+trustedCA:
+  existingConfigMap: company-ca
+backup:
+  enabled: true
+objectStorage:
+  enabled: true
+  endpoint: https://s3.example.com
+  bucket: backups
+  existingSecret: zitadel-s3
+monitoring:
+  metrics:
+    enabled: true
+  serviceMonitor:
+    enabled: true
+  rules:
+    enabled: true
+  dashboards:
+    enabled: true
+tracing:
+  otlp:
+    endpoint: http://collector.observability.svc:4317

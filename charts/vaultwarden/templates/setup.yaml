@@ -1,0 +1,16 @@
+{{- if or .Values.demo.enabled .Values.vaultwarden.invite }}
+{{- $full := include "common.names.fullname" . -}}
+{{- $spec := include "vw.setupPod" . }}
+# The name changes with everything the Job runs with, so a change makes a new Job and no change keeps it.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $full | trunc 46 | trimSuffix "-" }}-setup-{{ printf "%s%s%s" $spec (.Files.Get "files/scripts/setup.py") (.Files.Get "files/scripts/vault.py") | sha256sum | trunc 8 }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "setup") | nindent 4 }}
+spec:
+  backoffLimit: 6
+  template:
+    metadata:
+      labels: {{- include "common.labels.selector" (dict "context" $ "component" "setup") | nindent 8 }}
+    spec: {{- $spec | nindent 6 }}
+{{- end }}

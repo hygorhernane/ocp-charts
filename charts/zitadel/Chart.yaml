@@ -1,0 +1,30 @@
+apiVersion: v2
+name: zitadel
+description: ZITADEL, single sign-on for your applications with OpenID Connect, SAML and passkeys, with PostgreSQL, several pods, backup and restore, and a guard for its master key. For OpenShift and any Kubernetes.
+type: application
+version: 0.1.0
+appVersion: "4.23.2"
+kubeVersion: ">=1.29.0-0"
+home: https://github.com/hygorhernane/ocp-charts/tree/main/charts/zitadel
+icon: https://raw.githubusercontent.com/hygorhernane/ocp-charts/main/charts/zitadel/icon.svg
+sources:
+  - https://github.com/hygorhernane/ocp-charts/tree/main/charts/zitadel
+  - https://github.com/hygorhernane/ocp-images/tree/main/apps/zitadel
+  - https://github.com/zitadel/zitadel
+maintainers:
+  - name: Hygor Hernane
+    url: https://github.com/hygorhernane
+keywords: [zitadel, identity, sso, oidc, saml, passkeys, oauth2, security, openshift]
+dependencies:
+  - name: common
+    version: 0.1.x
+    repository: file://../common
+annotations:
+  charts.openshift.io/name: ZITADEL
+  charts.openshift.io/provider: Hygor Hernane
+  charts.openshift.io/supportURL: https://github.com/hygorhernane/ocp-charts/issues
+  artifacthub.io/license: Apache-2.0
+  artifacthub.io/containsSecurityUpdates: "false"
+  artifacthub.io/changes: |
+    - kind: added
+      description: First version

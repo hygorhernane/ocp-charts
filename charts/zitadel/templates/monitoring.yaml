@@ -1,0 +1,111 @@
+{{- $v := .Values -}}{{- $full := include "common.names.fullname" . -}}{{- $ns := .Release.Namespace -}}{{- $cron := include "zit.cronName" . -}}
+{{- $web := dict "context" $ "component" "web" -}}{{- $labels := include "common.labels.standard" $web -}}
+{{- $want := ternary (int $v.ha.replicas) 1 $v.ha.enabled -}}
+{{- if $v.monitoring.serviceMonitor.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ $full }}
+  labels:
+    {{- $labels | nindent 4 }}
+    {{- with $v.monitoring.serviceMonitor.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  selector:
+    matchLabels: {{- include "common.labels.selector" $web | nindent 6 }}
+  endpoints:
+    - port: http
+      path: /debug/metrics
+      interval: {{ $v.monitoring.serviceMonitor.interval }}
+{{- end }}
+{{- if $v.monitoring.rules.enabled }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ $full }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  groups:
+    - name: {{ $full }}
+      rules:
+        - alert: ZitadelDown
+          expr: {{ printf "kube_deployment_status_replicas_available{namespace=%q,deployment=%q} < 1" $ns $full | quote }}
+          for: 3m
+          labels: {severity: critical}
+          annotations: {summary: "ZITADEL {{ $full }} does not answer, or cannot reach its database. Nobody can sign in to the applications that use it"}
+        {{- if gt $want 1 }}
+        - alert: ZitadelFewerPods
+          expr: {{ printf "kube_deployment_status_replicas_available{namespace=%q,deployment=%q} < %d" $ns $full $want | quote }}
+          for: 10m
+          labels: {severity: warning}
+          annotations: {summary: "ZITADEL {{ $full }} runs with fewer than {{ $want }} pods"}
+        {{- end }}
+        - alert: ZitadelRestarts
+          expr: {{ printf "max by (pod) (increase(kube_pod_container_status_restarts_total{namespace=%q,pod=~\"%s-[a-z0-9]+-[a-z0-9]+\",container=\"zitadel\"}[30m])) > 2" $ns $full | quote }}
+          labels: {severity: warning}
+          annotations: {summary: "ZITADEL {{ $full }} was restarted several times in the last 30 minutes"}
+        - alert: ZitadelMemoryAlmostFull
+          expr: {{ printf "max by (pod) (container_memory_working_set_bytes{namespace=%q,pod=~\"%s-[a-z0-9]+-[a-z0-9]+\",container=\"zitadel\"}) / max by (pod) (kube_pod_container_resource_limits{namespace=%q,container=\"zitadel\",resource=\"memory\"}) > 0.9" $ns $full $ns | quote }}
+          for: 10m
+          labels: {severity: warning}
+          annotations: {summary: "ZITADEL {{ $full }} uses more than 90% of its memory. When it is full, it is stopped and started again"}
+        # The Jobs that check the master key, make and update the tables, and set the rules.
+        - alert: ZitadelSetupUnfinished
+          expr: {{ printf "kube_job_status_succeeded{namespace=%q,job_name=~\"%s-(setup|rules)-[0-9a-f]{8}\"} < 1" $ns ($full | trunc 46 | trimSuffix "-") | quote }}
+          for: 10m
+          labels: {severity: critical}
+          annotations: {summary: "ZITADEL {{ $full }}: the Job {{ "{{ $labels.job_name }}" }} is not finished after 10 minutes. Its log tells why. During an update, the pods of the version before go on working"}
+        {{- if $v.monitoring.metrics.enabled }}
+        - alert: ZitadelErrors
+          expr: {{ printf "sum(rate(http_server_return_code_counter_total{namespace=%q,service=%q,return_code=~\"5..\"}[5m])) / sum(rate(http_server_return_code_counter_total{namespace=%q,service=%q}[5m])) > 0.05" $ns $full $ns $full | quote }}
+          for: 5m
+          labels: {severity: warning}
+          annotations: {summary: "ZITADEL {{ $full }}: more than 5% of the requests end with an error of the server"}
+        {{- end }}
+        {{- if eq $v.database.mode "bundled" }}
+        - alert: ZitadelDatabaseDown
+          expr: {{ printf "kube_statefulset_status_replicas_ready{namespace=%q,statefulset=\"%s-db\"} < 1" $ns $full | quote }}
+          for: 3m
+          labels: {severity: critical}
+          annotations: {summary: "The database of ZITADEL {{ $full }} is not running"}
+        {{- end }}
+        {{- range $name, $x := dict "Database" (list (eq $v.database.mode "bundled") (printf "data-%s-db-0" $full)) "Backup" (list (and $v.backup.enabled $v.persistence.backup.enabled) (printf "%s-backup" $full)) }}
+        {{- if index $x 0 }}
+        - alert: Zitadel{{ $name }}VolumeAlmostFull
+          expr: {{ printf "kubelet_volume_stats_available_bytes{namespace=%q,persistentvolumeclaim=%q} / kubelet_volume_stats_capacity_bytes < 0.15" $ns (index $x 1) | quote }}
+          for: {{ ternary "0s" "5m" (eq $name "Backup") }}
+          labels: {severity: warning}
+          annotations: {summary: "ZITADEL {{ $full }}: less than 15% of the volume {{ index $x 1 }} is free"}
+        {{- end }}
+        {{- end }}
+        {{- if $v.backup.enabled }}
+        - alert: ZitadelBackupFailed
+          expr: {{ printf "max by (job_name) (kube_job_status_failed{namespace=%q,job_name=~\"%s-backup-.+\"}) > 0" $ns $cron | quote }}
+          labels: {severity: warning}
+          annotations: {summary: "ZITADEL {{ $full }}: the backup {{ "{{ $labels.job_name }}" }} failed"}
+        - alert: ZitadelBackupTooOld
+          expr: {{ printf "time() - max(kube_cronjob_status_last_successful_time{namespace=%q,cronjob=\"%s-backup\"}) > %d * 3600" $ns $cron (int $v.monitoring.rules.backupMaxAgeHours) | quote }}
+          labels: {severity: critical}
+          annotations: {summary: "ZITADEL {{ $full }}: the last good backup is older than {{ $v.monitoring.rules.backupMaxAgeHours }} hours"}
+        # The rule above knows no time as long as there has never been a good one.
+        - alert: ZitadelBackupMissing
+          expr: {{ printf "max by (cronjob) (kube_cronjob_info{namespace=%q,cronjob=\"%s-backup\"}) unless max by (cronjob) (kube_cronjob_status_last_successful_time{namespace=%q})" $ns $cron $ns | quote }}
+          for: {{ $v.monitoring.rules.backupMaxAgeHours }}h
+          labels: {severity: critical}
+          annotations: {summary: "ZITADEL {{ $full }}: there has never been a good backup"}
+        {{- end }}
+{{- end }}
+{{- if $v.monitoring.dashboards.enabled }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-dashboard
+  labels:
+    {{- $labels | nindent 4 }}
+    {{- toYaml $v.monitoring.dashboards.labels | nindent 4 }}
+data:
+  {{ $full }}.json: {{ .Files.Get "files/dashboard.json" | toJson }}
+{{- end }}

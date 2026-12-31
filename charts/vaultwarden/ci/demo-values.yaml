@@ -1,0 +1,5 @@
+# Tested profile: an example person with a filled safe and an organisation.
+demo:
+  enabled: true
+exposure:
+  host: vault.example.com

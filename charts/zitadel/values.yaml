@@ -1,0 +1,157 @@
+## Option names follow CONVENTIONS.md at the repository root.
+
+global:
+  imageRegistry: ""
+  imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+commonLabels: {}
+
+image:
+  registry: quay.io
+  repository: hygorhernane/zitadel
+  tag: "4.23.2-1"
+  digest: ""                     # pin in production; wins over tag
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+size: small                      # small (some hundreds of people), medium or large; explicit resources win
+resources: {}
+
+demo:
+  enabled: false                 # an example organisation with people, a project with roles and an application; as closed as without it
+
+zitadel:
+  ## THE MASTER KEY IS IN THIS SECRET. It must never change and never be lost: without it nobody can sign in any more, and no backup helps.
+  ## Keys: masterkey (exactly 32 characters), admin-password, system-key (a private RSA key, PEM). Empty: generated and kept.
+  existingSecret: ""
+  adoptDatabase: false           # true once: the database comes from a ZITADEL that this chart did not install, and masterkey is that one's
+  organization: Main             # the first organisation; only for the first start
+  admin:                         # the first administrator; only for the first start
+    email: ""                    # required: also the name for signing in
+    firstName: First
+    lastName: Administrator
+  language: en                   # only for the first start
+  ## The rules below are kept as written here: a Job sets them again after every change.
+  registration: false            # true: everybody who reaches the sign-in page can make an account
+  requireMfa: false              # true: everybody needs a second factor
+  hideUnknownUsers: true         # the sign-in page does not tell whether a name exists
+  lockAfter: 10                  # wrong passwords until a person is locked, until an administrator unlocks them. 0: never
+  smtp:
+    enabled: false               # needed for invitations and forgotten passwords
+    host: ""
+    port: 587                    # 465: encrypted from the start; others: STARTTLS
+    tls: true
+    username: ""
+    existingSecret: ""           # key smtp-password
+    from: ""
+    fromName: ZITADEL
+    replyTo: ""
+  logLevel: info                 # error | warn | info | debug
+  jsonLogs: false                # every line except the banner at the start
+  config: {}                     # any setting of ZITADEL by the name of its variable, for example {ZITADEL_OIDC_DEFAULTACCESSTOKENLIFETIME: 1h}
+  envFrom: []                    # the same from Secrets or ConfigMaps
+
+ha:
+  enabled: false                 # several pods
+  replicas: 2
+
+database:                        # everything is in here: people, applications, keys (encrypted with the master key) and the history
+  mode: bundled                  # bundled (one PostgreSQL pod) | external
+  name: zitadel
+  user: zitadel
+  external:
+    host: ""
+    port: 5432
+    sslMode: verify-full         # disable | prefer | require | verify-full
+    existingSecret: ""           # key db-password
+  image:                         # also for backup, restore and the check of the master key
+    registry: registry.access.redhat.com
+    repository: hi/postgresql
+    tag: "18"
+    digest: ""
+    pullPolicy: IfNotPresent
+  resources:
+    requests: {cpu: 100m, memory: 192Mi}
+    limits: {memory: 1Gi}
+
+persistence:
+  database: {storageClass: "", accessMode: ReadWriteOnce, size: 10Gi}
+  backup: {enabled: true, storageClass: "", accessMode: ReadWriteOnce, size: 10Gi}      # only with backup.enabled; enabled=false: only in the bucket
+
+backup:
+  enabled: false                 # the database, by a schedule. Also makes the CronJob for restoring, which never runs by itself
+  schedule: "10 1 * * *"
+  keep: 14                       # older ones are deleted
+  restore: latest                # what the restore Job takes: latest, or the name of a backup such as 2027-01-31T011000Z
+
+objectStorage:                   # a copy of every backup in a bucket (S3)
+  enabled: false
+  endpoint: ""                   # empty: Amazon
+  region: us-east-1
+  bucket: ""
+  prefix: ""                     # folder; empty: <namespace>/<name>
+  existingSecret: ""
+  accessKeyKey: AWS_ACCESS_KEY_ID          # the names of the keys inside the Secret
+  secretKeyKey: AWS_SECRET_ACCESS_KEY
+
+## Certificate authorities of your own, besides the public ones: for mail, database, bucket and other sign-in services.
+trustedCA:
+  existingConfigMap: ""          # keys that end in .crt or .pem
+
+exposure:
+  type: auto                     # route on OpenShift, ingress elsewhere; or none
+  host: ""                       # required: ZITADEL answers only to this name, and your applications trust it
+  annotations: {}
+  tls:
+    termination: edge            # always HTTPS
+  ingress:
+    className: ""
+    tlsSecretName: ""
+
+networkPolicy:
+  enabled: true                  # only the web port is reachable; the database only from ZITADEL and its backup
+  from: []                       # who else may reach it inside the cluster, as in a NetworkPolicy; empty: everybody
+
+monitoring:
+  metrics:
+    enabled: false               # /debug/metrics. ZITADEL has it on its only port, so whoever reaches the public name can read these numbers (README)
+  serviceMonitor:
+    enabled: false
+    interval: 30s
+    labels: {}
+  rules:
+    enabled: false               # alerts: not running, restarts, errors, database away, disk almost full, backup failed or too old
+    backupMaxAgeHours: 50        # an alert when the last good backup is older
+  dashboards:
+    enabled: false               # a Grafana dashboard in a ConfigMap, found by its label
+    labels: {grafana_dashboard: "1"}
+
+tracing:
+  otlp:
+    endpoint: ""                 # http://collector.observability.svc:4317 (gRPC); http:// without encryption, https:// with it
+    fraction: 1.0                # how many requests are traced
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+## restricted-v2 compatible; leave the IDs empty on OpenShift. Plain Kubernetes: fsGroup: 65532.
+podSecurityContext: {}
+containerSecurityContext:
+  readOnlyRootFilesystem: true
+
+tools:                           # Python for small steps: keys, rules, demo, backup, helm test
+  image:
+    registry: registry.access.redhat.com
+    repository: hi/python
+    tag: "3.13"
+    digest: ""
+    pullPolicy: IfNotPresent
+
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

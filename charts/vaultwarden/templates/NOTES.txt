@@ -1,0 +1,23 @@
+Vaultwarden {{ .Chart.AppVersion }} is being installed in namespace {{ .Release.Namespace }}.
+
+Address:   https://{{ .Values.exposure.host }}
+           The Bitwarden apps and browser extensions use the same address: "Self-hosted" on their sign-in page.
+{{- if .Values.demo.enabled }}
+Demo:      demo@example.com, password:
+           kubectl -n {{ .Release.Namespace }} get secret {{ include "common.names.fullname" . }} -o jsonpath='{.data.demo-password}' | base64 -d
+{{- end }}
+{{- if .Values.vaultwarden.admin.enabled }}
+Invite:    https://{{ .Values.exposure.host }}/admin, password:
+           kubectl -n {{ .Release.Namespace }} get secret {{ include "vw.secret" . }} -o jsonpath='{.data.admin-token}' | base64 -d
+           When everybody is in, switch the page off: vaultwarden.admin.enabled=false
+{{- end }}
+Check:     helm test {{ .Release.Name }} -n {{ .Release.Namespace }}
+{{ if not .Values.vaultwarden.smtp.enabled }}
+No mail server is set: whoever knows an invited address can take the invitation. Set vaultwarden.smtp before you invite people.
+{{- end }}
+{{- if .Values.vaultwarden.registration }}
+vaultwarden.registration is on: everybody who reaches the page can open an account.
+{{- end }}
+{{- if not .Values.backup.enabled }}
+There are no backups. Nobody can bring back a lost password safe, not even its owner: set backup.enabled.
+{{- end }}

@@ -1,0 +1,156 @@
+## Option names follow CONVENTIONS.md at the repository root.
+
+global:
+  imageRegistry: ""
+  imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+commonLabels: {}
+
+image:
+  registry: quay.io
+  repository: hygorhernane/vaultwarden
+  tag: "1.38.0-1"
+  digest: ""                     # pin in production; wins over tag
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+size: small                      # small (some dozens of people), medium or large; explicit resources win
+resources: {}
+
+demo:
+  enabled: false                 # an example person with a filled safe and an organisation; as closed as without it
+
+vaultwarden:
+  existingSecret: ""             # key admin-token: the password of /admin, or its Argon2 hash. Empty: generated and kept
+  ## Who may open an account. Nobody by default, except invited people.
+  registration: false            # true: everybody who can reach the page
+  registrationDomains: []        # [example.com]: people with such a mail address, which they must confirm; needs smtp
+  invite: []                     # [ana@example.com]: invited by a Job after the installation; needs admin.enabled
+  invitations: true              # administrators of an organisation may invite people without an account
+  organizations: all             # who may make an organisation: all, none, or mail addresses with commas
+  admin:
+    enabled: true                # the page /admin: people, invitations, diagnosis. It never shows anybody's passwords
+    sessionMinutes: 20
+  audit:
+    enabled: true                # keep who did what in an organisation; its administrators can read it
+    keepDays: 365
+  icons: false                   # true: Vaultwarden fetches the icon of every web site in the safes, so these sites and the DNS see its questions
+  passwordHints: false           # true: people may store a hint for their master password; needs smtp, which sends it
+  push:                          # changes reach mobile phones at once, through Bitwarden's servers. They learn of a change, not of its content
+    enabled: false
+    region: us                   # us | eu: where you got the keys, at https://bitwarden.com/host
+    existingSecret: ""           # keys push-id, push-key
+  smtp:
+    enabled: false               # strongly recommended: without it an invitation is not tied to the mailbox of the person
+    host: ""
+    port: 587
+    security: starttls           # starttls | tls | none
+    username: ""
+    existingSecret: ""           # key smtp-password
+    from: ""
+    fromName: Vaultwarden
+  logLevel: info                 # error | warn | info | debug
+  config: {}                     # any setting of Vaultwarden by its name, for example {USER_ATTACHMENT_LIMIT: 1048576}
+  envFrom: []                    # the same from Secrets or ConfigMaps
+
+auth:
+  oidc:                          # company sign-in. The master password stays: it opens the safe, and no server may know it
+    enabled: false
+    issuer: ""                   # https://keycloak.example.com/realms/main
+    clientId: vaultwarden
+    existingSecret: ""           # key oidc-client-secret
+    scopes: [email, profile, offline_access]
+    only: false                  # true: nobody signs in without the company sign-in
+    registration: true           # people whom the sign-in service lets through get an account at the first sign-in
+    allowUnverifiedEmail: false  # true only if your sign-in service never says that addresses are verified, and people cannot change theirs
+
+database:                        # people, organisations and the encrypted entries
+  mode: bundled                  # bundled (one PostgreSQL pod) | external
+  name: vaultwarden
+  user: vaultwarden
+  external:
+    host: ""
+    port: 5432
+    sslMode: verify-full         # disable | prefer | require | verify-full
+    existingSecret: ""           # key db-password
+  image:                         # also for backup and restore
+    registry: registry.access.redhat.com
+    repository: hi/postgresql
+    tag: "18"
+    digest: ""
+    pullPolicy: IfNotPresent
+  resources:
+    requests: {cpu: 50m, memory: 128Mi}
+    limits: {memory: 1Gi}
+
+persistence:
+  data: {storageClass: "", accessMode: ReadWriteOnce, size: 5Gi}          # attachments and the key that signs sessions
+  database: {storageClass: "", accessMode: ReadWriteOnce, size: 5Gi}
+  backup: {enabled: true, storageClass: "", accessMode: ReadWriteOnce, size: 10Gi}      # only with backup.enabled; enabled=false: only in the bucket
+
+backup:
+  enabled: false                 # database, attachments and keys, by a schedule. Also makes the CronJob for restoring, which never runs by itself
+  schedule: "40 1 * * *"
+  keep: 14                       # older ones are deleted
+  restore: latest                # what the restore Job takes: latest, or the name of a backup such as 2027-01-31T014000Z
+
+objectStorage:                   # a copy of every backup in a bucket (S3)
+  enabled: false
+  endpoint: ""                   # empty: Amazon
+  region: us-east-1
+  bucket: ""
+  prefix: ""                     # folder; empty: <namespace>/<name>
+  existingSecret: ""
+  accessKeyKey: AWS_ACCESS_KEY_ID          # the names of the keys inside the Secret
+  secretKeyKey: AWS_SECRET_ACCESS_KEY
+
+## Certificate authorities of your own, besides the public ones: for mail, sign-in service, database and bucket.
+trustedCA:
+  existingConfigMap: ""          # keys that end in .crt or .pem
+
+exposure:
+  type: auto                     # route on OpenShift, ingress elsewhere; or none
+  host: ""                       # required: the apps, links and passkeys are tied to this name
+  annotations: {}
+  tls:
+    termination: edge            # always HTTPS: the apps refuse to work without it
+  ingress:
+    className: ""
+    tlsSecretName: ""
+
+networkPolicy:
+  enabled: true                  # only the web page is reachable; the database only from Vaultwarden and its backup
+  from: []                       # who else may reach the web page inside the cluster, as in a NetworkPolicy; empty: everybody
+
+monitoring:                      # Vaultwarden has no numbers of its own; these come from the cluster
+  rules:
+    enabled: false               # alerts: not running, restarts, database away, disks almost full, backup failed or too old
+    backupMaxAgeHours: 50        # an alert when the last good backup is older
+  dashboards:
+    enabled: false               # a Grafana dashboard in a ConfigMap, found by its label
+    labels: {grafana_dashboard: "1"}
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+## restricted-v2 compatible; leave the IDs empty on OpenShift. Plain Kubernetes: fsGroup: 65532.
+podSecurityContext: {}
+containerSecurityContext:
+  readOnlyRootFilesystem: true
+
+tools:                           # Python for small steps: hash of the admin token, invitations, demo, backup, helm test
+  image:
+    registry: registry.access.redhat.com
+    repository: hi/python
+    tag: "3.13"
+    digest: ""
+    pullPolicy: IfNotPresent
+
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

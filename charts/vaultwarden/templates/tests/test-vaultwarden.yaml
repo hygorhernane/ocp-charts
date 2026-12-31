@@ -1,0 +1,33 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ include "common.names.fullname" . }}-test
+  labels: {{- include "common.labels.selector" (dict "context" $ "component" "test") | nindent 4 }}
+  annotations:
+    helm.sh/hook: test
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  restartPolicy: Never
+  {{- include "vw.pod" . | nindent 2 }}
+  containers:
+    - name: test
+      {{- include "vw.tools" . | nindent 6 }}
+      command: [python3, /scripts/test.py]
+      env:
+        {{- include "vw.toolsEnv" . | nindent 8 }}
+        - {name: PUBLIC_URL, value: "https://{{ .Values.exposure.host }}"}
+        - {name: REGISTRATION, value: {{ or .Values.vaultwarden.registration .Values.auth.oidc.only | quote }}}
+        - {name: ADMIN, value: {{ .Values.vaultwarden.admin.enabled | quote }}}
+        - {name: DEMO, value: {{ .Values.demo.enabled | quote }}}
+      volumeMounts:
+        - {name: scripts, mountPath: /scripts, readOnly: true}
+        {{- if .Values.vaultwarden.admin.enabled }}
+        - {name: secrets, mountPath: /secrets, readOnly: true}
+        {{- end }}
+  volumes:
+    - {name: scripts, configMap: {name: {{ include "common.names.fullname" . }}-scripts}}
+    {{- if .Values.vaultwarden.admin.enabled }}
+    - name: secrets
+      projected:
+        sources: {{- include "vw.people" . | nindent 10 }}
+    {{- end }}

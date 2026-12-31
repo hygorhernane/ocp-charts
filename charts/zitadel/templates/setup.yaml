@@ -1,0 +1,61 @@
+{{- $full := include "common.names.fullname" . -}}
+{{- $spec := include "zit.setupPod" . -}}{{- $rules := include "zit.talk" (dict "context" . "name" "rules" "run" "rules.py") -}}
+{{- $sum := printf "%s%s" $spec (.Files.Get "files/scripts/guard.sh") | sha256sum | trunc 8 -}}
+# Makes or updates the tables, before the pods of this version start. The names change with everything the Jobs run with, so a change makes
+# a new Job and no change keeps it.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $full | trunc 46 | trimSuffix "-" }}-setup-{{ $sum }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "setup") | nindent 4 }}
+spec:
+  backoffLimit: 20      # tries for some hours: a database or a master key that was wrong may be put right meanwhile
+  template:
+    metadata:
+      labels:
+        {{- include "common.labels.selector" (dict "context" $ "component" "setup") | nindent 8 }}
+        zitadel-database: "true"
+    spec: {{- $spec | nindent 6 }}
+---
+# Keeps the rules, the mail server and the demo as the values say.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $full | trunc 46 | trimSuffix "-" }}-rules-{{ printf "%s%s%s%s" $rules $sum (.Files.Get "files/scripts/rules.py") (.Files.Get "files/scripts/zitadel.py") | sha256sum | trunc 8 }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "rules") | nindent 4 }}
+spec:
+  backoffLimit: 20      # tries for some hours: a database or a master key that was wrong may be put right meanwhile
+  template:
+    metadata:
+      labels: {{- include "common.labels.selector" (dict "context" $ "component" "rules") | nindent 8 }}
+    spec:
+      restartPolicy: OnFailure
+      {{- $rules | nindent 6 }}
+{{- range $what, $run := dict "rules" "rules.py" "rescue" "rescue.py" }}
+---
+{{- if eq $what "rules" }}
+# Never runs by itself. After a new mail password in the Secret: kubectl create job <name> --from=cronjob/{{ include "zit.cronName" $ }}-rules
+{{- else }}
+# Never runs by itself. The first administrator cannot sign in: kubectl create job <name> --from=cronjob/{{ include "zit.cronName" $ }}-rescue
+{{- end }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "zit.cronName" $ }}-{{ $what }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" $what) | nindent 4 }}
+spec:
+  schedule: "0 0 1 1 *"
+  suspend: true
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    metadata:
+      labels: {{- include "common.labels.standard" (dict "context" $ "component" $what) | nindent 8 }}
+    spec:
+      backoffLimit: 0
+      template:
+        metadata:
+          labels: {{- include "common.labels.selector" (dict "context" $ "component" $what) | nindent 12 }}
+        spec:
+          restartPolicy: Never
+          {{- include "zit.talk" (dict "context" $ "name" $what "run" $run "password" (eq $what "rescue")) | nindent 10 }}
+{{- end }}

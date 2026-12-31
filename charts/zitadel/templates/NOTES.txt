@@ -1,0 +1,30 @@
+ZITADEL {{ .Chart.AppVersion }} is being installed in namespace {{ .Release.Namespace }}.
+
+Address:   https://{{ .Values.exposure.host }}
+Sign in:   {{ .Values.zitadel.admin.email }}, with the password of the first start (ZITADEL asks for a new one):
+           kubectl -n {{ .Release.Namespace }} get secret {{ include "zit.secret" . }} -o jsonpath='{.data.admin-password}' | base64 -d
+{{- if .Values.demo.enabled }}
+Demo:      demo@example.com, password:
+           kubectl -n {{ .Release.Namespace }} get secret {{ include "common.names.fullname" . }}-demo -o jsonpath='{.data.demo-password}' | base64 -d
+{{- end }}
+Check:     helm test {{ .Release.Name }} -n {{ .Release.Namespace }}
+
+=========================  KEEP THE MASTER KEY  =========================
+Everything secret in the database is encrypted with the master key in the
+Secret {{ include "zit.secret" . }}. It can never be changed, and without it NOBODY CAN
+SIGN IN ANY MORE: no backup helps. Put a copy in a safe place now, outside
+this cluster and not beside the backups:
+  kubectl -n {{ .Release.Namespace }} get secret {{ include "zit.secret" . }} -o jsonpath='{.data.masterkey}' | base64 -d
+=========================================================================
+{{ if not .Values.zitadel.smtp.enabled }}
+No mail server is set: nobody can be invited or get a new password by mail. Set zitadel.smtp.
+{{- end }}
+{{- if .Values.zitadel.registration }}
+zitadel.registration is on: everybody who reaches the sign-in page can make an account.
+{{- end }}
+{{- if .Values.monitoring.metrics.enabled }}
+monitoring.metrics is on: https://{{ .Values.exposure.host }}/debug/metrics shows how much is going on to everybody who reaches it (README).
+{{- end }}
+{{- if not .Values.backup.enabled }}
+There are no backups: set backup.enabled.
+{{- end }}

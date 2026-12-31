@@ -1,0 +1,117 @@
+{{- if .Values.backup.enabled }}
+{{- $v := .Values -}}{{- $full := include "common.names.fullname" . -}}{{- $cron := include "vw.cronName" . -}}
+{{- $labels := include "common.labels.standard" (dict "context" $ "component" "backup") }}
+{{- $db := include "common.images.image" (dict "image" $v.database.image "context" $) }}
+{{- $dbCommon := printf "image: %s\nimagePullPolicy: %s\n%s\nresources:\n  requests: {cpu: 10m, memory: 48Mi}\n  limits: {memory: 512Mi}\nenv:\n%s" $db $v.database.image.pullPolicy (include "common.security.container" .) (include "vw.dbEnv" . | indent 2) }}
+{{- range $what := list "backup" "restore" }}
+{{- $isBackup := eq $what "backup" }}
+---
+{{- if not $isBackup }}
+# Never runs by itself: kubectl create job <name> --from=cronjob/{{ $cron }}-restore
+{{- end }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $cron }}-{{ $what }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  schedule: {{ $v.backup.schedule | quote }}
+  suspend: {{ not $isBackup }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    metadata:
+      labels: {{- $labels | nindent 8 }}
+    spec:
+      backoffLimit: {{ ternary 3 0 $isBackup }}
+      template:
+        metadata:
+          labels:
+            {{- $labels | nindent 12 }}
+            vaultwarden-database: "true"
+        spec:
+          restartPolicy: Never
+          {{- include "vw.pod" $ | nindent 10 }}
+          {{- if $isBackup }}
+          affinity:      # on the node of Vaultwarden, whose volume this pod reads
+            podAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - topologyKey: kubernetes.io/hostname
+                  labelSelector:
+                    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "web") | nindent 22 }}
+          {{- end }}
+          initContainers:
+            {{- if $v.trustedCA.existingConfigMap }}
+            {{- include "vw.prepareStep" (merge (dict "admin" false) $) | nindent 12 }}
+            {{- end }}
+            - name: {{ ternary "clean" "fetch" $isBackup }}
+              {{- include "vw.tools" $ | nindent 14 }}
+              command: [python3, /scripts/backup.py, {{ ternary "clean" "fetch" $isBackup }}]
+              env: {{- include "vw.backupEnv" $ | nindent 16 }}
+              volumeMounts: &python
+                - {name: scripts, mountPath: /scripts, readOnly: true}
+                - {name: backup, mountPath: /backup}
+                - {name: data, mountPath: /data, readOnly: {{ $isBackup }}}
+                {{- if $v.trustedCA.existingConfigMap }}
+                - {name: prepared, mountPath: /prepared, readOnly: true}
+                {{- end }}
+            - name: {{ ternary "dump" "load" $isBackup }}
+              {{- $dbCommon | nindent 14 }}
+              {{- if $isBackup }}
+              command: [bash, -ec, 'mkdir /backup/new; pg_dump --format=custom --no-owner --no-privileges --file=/backup/new/database.dump; echo "database copied"']
+              {{- else }}
+              # In one step: it either works completely or changes nothing.
+              command:
+                - bash
+                - -ec
+                - |
+                  set -o pipefail   # sed: PostgreSQL before 17 does not know this setting
+                  { echo 'SET client_min_messages = warning; DROP SCHEMA public CASCADE; CREATE SCHEMA public;'; pg_restore --no-owner --no-privileges --file=- /backup/restore/database.dump | sed '1,50{/^SET transaction_timeout = 0;$/d}'; } > /backup/restore/all.sql
+                  psql --quiet --no-psqlrc --single-transaction --set=ON_ERROR_STOP=1 --file=/backup/restore/all.sql > /dev/null
+                  echo "the database is back: $(psql -Atc 'select count(*) from users') people, $(psql -Atc 'select count(*) from ciphers') entries"
+              {{- end }}
+              volumeMounts:
+                - {name: backup, mountPath: /backup}
+                - {name: tmp, mountPath: /tmp}
+                {{- if $v.trustedCA.existingConfigMap }}
+                - {name: prepared, mountPath: /prepared, readOnly: true}
+                {{- end }}
+          containers:
+            - name: {{ ternary "keep" "files" $isBackup }}
+              {{- include "vw.tools" $ | nindent 14 }}
+              command: [python3, /scripts/backup.py, {{ ternary "keep" "files" $isBackup }}]
+              env: {{- include "vw.backupEnv" $ | nindent 16 }}
+              volumeMounts: *python
+          volumes:
+            - {name: scripts, configMap: {name: {{ $full }}-scripts}}
+            - {name: tmp, emptyDir: {}}
+            - {name: data, persistentVolumeClaim: {claimName: data-{{ $full }}-0}}
+            {{- if $v.persistence.backup.enabled }}
+            - {name: backup, persistentVolumeClaim: {claimName: {{ $full }}-backup}}
+            {{- else }}
+            - {name: backup, emptyDir: {}}
+            {{- end }}
+            {{- with $v.trustedCA.existingConfigMap }}
+            - {name: company-ca, configMap: {name: {{ . }}}}
+            - {name: prepared, emptyDir: {medium: Memory, sizeLimit: 8Mi}}
+            {{- end }}
+{{- end }}
+{{- if $v.persistence.backup.enabled }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $full }}-backup
+  labels: {{- $labels | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: [{{ $v.persistence.backup.accessMode }}]
+  {{- with $v.persistence.backup.storageClass }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources: {requests: {storage: {{ $v.persistence.backup.size }}}}
+{{- end }}
+{{- end }}

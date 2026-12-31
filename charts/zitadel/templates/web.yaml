@@ -1,0 +1,85 @@
+{{- $v := .Values -}}{{- $full := include "common.names.fullname" . -}}{{- $web := dict "context" $ "component" "web" -}}
+{{- $host := dict "name" "Host" "value" $v.exposure.host -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" $web | nindent 4 }}
+spec:
+  replicas: {{ ternary (int $v.ha.replicas) 1 $v.ha.enabled }}
+  strategy: {type: RollingUpdate, rollingUpdate: {maxUnavailable: 0, maxSurge: 1}}
+  selector:
+    matchLabels: {{- include "common.labels.selector" $web | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "common.labels.selector" $web | nindent 8 }}
+        zitadel-database: "true"
+        {{- with $v.commonLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with $v.podAnnotations }}
+      annotations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      {{- include "zit.pod" . | nindent 6 }}
+      {{- with $v.affinity }}
+      affinity: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- if $v.ha.enabled }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {{- include "common.labels.selector" $web | nindent 14 }}
+      {{- end }}
+      terminationGracePeriodSeconds: 60
+      initContainers:
+        {{- include "zit.prepareStep" . | nindent 8 }}
+        # Waits until the setup of this version is through, and stops here if the master key is not the one of the database.
+        {{- include "zit.guardStep" (dict "context" . "name" "wait-for-setup" "do" "wait") | nindent 8 }}
+      containers:
+        - name: zitadel
+          image: {{ include "common.images.image" (dict "image" $v.image "context" $) }}
+          imagePullPolicy: {{ $v.image.pullPolicy }}
+          {{- include "common.security.container" . | nindent 10 }}
+          args: [start, --masterkeyFile, /prepared/masterkey, --tlsMode, external]
+          env: {{- include "zit.env" . | nindent 12 }}
+          {{- with $v.zitadel.envFrom }}
+          envFrom: {{- toYaml . | nindent 12 }}
+          {{- end }}
+          ports:
+            - {name: http, containerPort: 8080}
+          # Through the whole program to the database. /debug/ready says yes some seconds before the first request can be answered.
+          startupProbe: {httpGet: {path: /admin/v1/healthz, port: http, httpHeaders: [{{ $host | toJson }}]}, periodSeconds: 2, timeoutSeconds: 5, failureThreshold: 150}
+          readinessProbe: {httpGet: {path: /admin/v1/healthz, port: http, httpHeaders: [{{ $host | toJson }}]}, periodSeconds: 5, timeoutSeconds: 5}
+          # Does not ask the database: while that is away, a restart would not help.
+          livenessProbe: {httpGet: {path: /debug/healthz, port: http}, periodSeconds: 20, timeoutSeconds: 10, failureThreshold: 6}
+          lifecycle: {preStop: {sleep: {seconds: 10}}}      # requests on their way still arrive
+          resources: {{- include "zit.resources" . | nindent 12 }}
+          volumeMounts:
+            - {name: prepared, mountPath: /prepared, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes: {{- include "zit.setupVolumes" . | nindent 8 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" $web | nindent 4 }}
+spec:
+  ports: [{name: http, port: 8080, targetPort: http, protocol: TCP}]
+  selector: {{- include "common.labels.selector" $web | nindent 4 }}
+{{- if $v.ha.enabled }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" $web | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {{- include "common.labels.selector" $web | nindent 6 }}
+{{- end }}

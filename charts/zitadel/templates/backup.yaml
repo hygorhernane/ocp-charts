@@ -1,0 +1,107 @@
+{{- if .Values.backup.enabled }}
+{{- $v := .Values -}}{{- $full := include "common.names.fullname" . -}}{{- $cron := include "zit.cronName" . -}}
+{{- $labels := include "common.labels.standard" (dict "context" $ "component" "backup") }}
+{{- $dbStep := printf "image: %s\nimagePullPolicy: %s\n%s\nresources:\n  requests: {cpu: 10m, memory: 48Mi}\n  limits: {memory: 512Mi}\nenv:\n%s" (include "zit.dbImage" .) $v.database.image.pullPolicy (include "common.security.container" .) (include "zit.dbEnv" . | indent 2) }}
+{{- range $what := list "backup" "restore" }}
+{{- $isBackup := eq $what "backup" }}
+---
+{{- if not $isBackup }}
+# Never runs by itself: kubectl create job <name> --from=cronjob/{{ $cron }}-restore
+{{- end }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $cron }}-{{ $what }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  schedule: {{ $v.backup.schedule | quote }}
+  suspend: {{ not $isBackup }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    metadata:
+      labels: {{- $labels | nindent 8 }}
+    spec:
+      backoffLimit: {{ ternary 3 0 $isBackup }}
+      template:
+        metadata:
+          labels:
+            {{- $labels | nindent 12 }}
+            zitadel-database: "true"
+        spec:
+          restartPolicy: Never
+          {{- include "zit.pod" $ | nindent 10 }}
+          initContainers:
+            {{- include "zit.prepareStep" $ | nindent 12 }}
+            - name: {{ ternary "clean" "fetch" $isBackup }}
+              {{- include "zit.tools" $ | nindent 14 }}
+              command: [python3, /scripts/backup.py, {{ ternary "clean" "fetch" $isBackup }}]
+              env: {{- include "zit.backupEnv" $ | nindent 16 }}
+              volumeMounts: &python
+                - {name: scripts, mountPath: /scripts, readOnly: true}
+                - {name: backup, mountPath: /backup}
+                - {name: prepared, mountPath: /prepared, readOnly: true}
+            - name: {{ ternary "dump" "load" $isBackup }}
+              {{- $dbStep | nindent 14 }}
+              {{- if $isBackup }}
+              command: [bash, -ec, 'mkdir /backup/new; pg_dump --format=custom --no-owner --no-privileges --file=/backup/new/database.dump; echo "database copied"']
+              {{- else }}
+              # In one step: it either works completely or changes nothing. Everything that is in the database goes first.
+              command:
+                - bash
+                - -ec
+                - |
+                  set -o pipefail   # sed: PostgreSQL before 17 does not know this setting
+                  {
+                    echo "set client_min_messages = warning;"
+                    psql --no-psqlrc -qAtX -v ON_ERROR_STOP=1 -c "select format('drop schema %I cascade;', nspname) from pg_namespace where nspname !~ '^pg_' and nspname not in ('information_schema', 'public')"
+                    pg_restore --no-owner --no-privileges --file=- /backup/restore/database.dump | sed '1,50{/^SET transaction_timeout = 0;$/d}'
+                  } > /backup/restore/all.sql
+                  psql --quiet --no-psqlrc --single-transaction --set=ON_ERROR_STOP=1 --file=/backup/restore/all.sql > /dev/null
+                  echo "the database is back: $(psql --no-psqlrc -AtXc 'select count(*) from eventstore.events2') entries in the history"
+              {{- end }}
+              volumeMounts:
+                - {name: backup, mountPath: /backup}
+                - {name: prepared, mountPath: /prepared, readOnly: true}
+                - {name: tmp, mountPath: /tmp}
+            {{- if not $isBackup }}
+            # A backup of an older version is brought up to this one.
+            {{- include "zit.setupSteps" $ | nindent 12 }}
+            {{- end }}
+          containers:
+            {{- if $isBackup }}
+            - name: keep
+              {{- include "zit.tools" $ | nindent 14 }}
+              command: [python3, /scripts/backup.py, keep]
+              env: {{- include "zit.backupEnv" $ | nindent 16 }}
+              volumeMounts: *python
+            {{- else }}
+            {{- include "zit.guardStep" (dict "context" $ "name" "ready" "do" "done") | nindent 12 }}
+            {{- end }}
+          volumes:
+            {{- include "zit.setupVolumes" $ | nindent 12 }}
+            {{- if $v.persistence.backup.enabled }}
+            - {name: backup, persistentVolumeClaim: {claimName: {{ $full }}-backup}}
+            {{- else }}
+            - {name: backup, emptyDir: {}}
+            {{- end }}
+{{- end }}
+{{- if $v.persistence.backup.enabled }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $full }}-backup
+  labels: {{- $labels | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: [{{ $v.persistence.backup.accessMode }}]
+  {{- with $v.persistence.backup.storageClass }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources: {requests: {storage: {{ $v.persistence.backup.size }}}}
+{{- end }}
+{{- end }}

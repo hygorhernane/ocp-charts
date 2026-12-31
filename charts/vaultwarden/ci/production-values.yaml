@@ -1,0 +1,39 @@
+# Tested profile: database outside, mail, company sign-in, invitations, backup to a volume and a bucket, alerts.
+size: medium
+exposure:
+  host: vault.example.com
+vaultwarden:
+  invite: [ana@example.com]
+  organizations: ana@example.com
+  smtp:
+    enabled: true
+    host: smtp.example.com
+    username: vaultwarden
+    existingSecret: vaultwarden-smtp
+    from: vault@example.com
+  config:
+    USER_ATTACHMENT_LIMIT: 1048576
+auth:
+  oidc:
+    enabled: true
+    issuer: https://keycloak.example.com/realms/main
+    existingSecret: vaultwarden-oidc
+database:
+  mode: external
+  external:
+    host: postgresql.example.com
+    existingSecret: vaultwarden-db
+trustedCA:
+  existingConfigMap: company-ca
+backup:
+  enabled: true
+objectStorage:
+  enabled: true
+  endpoint: https://s3.example.com
+  bucket: backups
+  existingSecret: vaultwarden-s3
+monitoring:
+  rules:
+    enabled: true
+  dashboards:
+    enabled: true

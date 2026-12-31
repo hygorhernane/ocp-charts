@@ -1,0 +1,71 @@
+{{- $v := .Values -}}{{- $full := include "common.names.fullname" . -}}{{- $ns := .Release.Namespace -}}{{- $cron := include "vw.cronName" . -}}
+{{- $labels := include "common.labels.standard" (dict "context" $ "component" "web") -}}
+{{- if $v.monitoring.rules.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ $full }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  groups:
+    - name: {{ $full }}
+      rules:
+        - alert: VaultwardenDown
+          expr: {{ printf "kube_statefulset_status_replicas_ready{namespace=%q,statefulset=%q} < 1" $ns $full | quote }}
+          for: 3m
+          labels: {severity: critical}
+          annotations: {summary: "Vaultwarden {{ $full }} does not answer, or cannot reach its database. The apps still show the entries they have, but nothing can be saved"}
+        - alert: VaultwardenRestarts
+          expr: {{ printf "increase(kube_pod_container_status_restarts_total{namespace=%q,pod=\"%s-0\",container=\"vaultwarden\"}[30m]) > 2" $ns $full | quote }}
+          labels: {severity: warning}
+          annotations: {summary: "Vaultwarden {{ $full }} was restarted several times in the last 30 minutes"}
+        - alert: VaultwardenMemoryAlmostFull
+          expr: {{ printf "max(container_memory_working_set_bytes{namespace=%q,pod=\"%s-0\",container=\"vaultwarden\"}) / max(kube_pod_container_resource_limits{namespace=%q,pod=\"%s-0\",container=\"vaultwarden\",resource=\"memory\"}) > 0.9" $ns $full $ns $full | quote }}
+          for: 10m
+          labels: {severity: warning}
+          annotations: {summary: "Vaultwarden {{ $full }} uses more than 90% of its memory. When it is full, it is stopped and started again"}
+        {{- if eq $v.database.mode "bundled" }}
+        - alert: VaultwardenDatabaseDown
+          expr: {{ printf "kube_statefulset_status_replicas_ready{namespace=%q,statefulset=\"%s-db\"} < 1" $ns $full | quote }}
+          for: 3m
+          labels: {severity: critical}
+          annotations: {summary: "The database of Vaultwarden {{ $full }} is not running"}
+        {{- end }}
+        {{- range $name, $x := dict "Data" (list true (printf "data-%s-0" $full)) "Database" (list (eq $v.database.mode "bundled") (printf "data-%s-db-0" $full)) "Backup" (list (and $v.backup.enabled $v.persistence.backup.enabled) (printf "%s-backup" $full)) }}
+        {{- if index $x 0 }}
+        - alert: Vaultwarden{{ $name }}VolumeAlmostFull
+          expr: {{ printf "kubelet_volume_stats_available_bytes{namespace=%q,persistentvolumeclaim=%q} / kubelet_volume_stats_capacity_bytes < 0.15" $ns (index $x 1) | quote }}
+          for: {{ ternary "0s" "10m" (eq $name "Backup") }}
+          labels: {severity: warning}
+          annotations: {summary: "Vaultwarden {{ $full }}: less than 15% of the volume {{ index $x 1 }} is free"}
+        {{- end }}
+        {{- end }}
+        {{- if $v.backup.enabled }}
+        - alert: VaultwardenBackupFailed
+          expr: {{ printf "max by (job_name) (kube_job_status_failed{namespace=%q,job_name=~\"%s-backup-.+\"}) > 0" $ns $cron | quote }}
+          labels: {severity: warning}
+          annotations: {summary: "Vaultwarden {{ $full }}: the backup {{ "{{ $labels.job_name }}" }} failed"}
+        - alert: VaultwardenBackupTooOld
+          expr: {{ printf "time() - max(kube_cronjob_status_last_successful_time{namespace=%q,cronjob=\"%s-backup\"}) > %d * 3600" $ns $cron (int $v.monitoring.rules.backupMaxAgeHours) | quote }}
+          labels: {severity: critical}
+          annotations: {summary: "Vaultwarden {{ $full }}: the last good backup is older than {{ $v.monitoring.rules.backupMaxAgeHours }} hours"}
+        # The rule above knows no time as long as there has never been a good one.
+        - alert: VaultwardenBackupMissing
+          expr: {{ printf "max by (cronjob) (kube_cronjob_info{namespace=%q,cronjob=\"%s-backup\"}) unless max by (cronjob) (kube_cronjob_status_last_successful_time{namespace=%q})" $ns $cron $ns | quote }}
+          for: {{ $v.monitoring.rules.backupMaxAgeHours }}h
+          labels: {severity: critical}
+          annotations: {summary: "Vaultwarden {{ $full }}: there has never been a good backup"}
+        {{- end }}
+{{- end }}
+{{- if $v.monitoring.dashboards.enabled }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-dashboard
+  labels:
+    {{- $labels | nindent 4 }}
+    {{- toYaml $v.monitoring.dashboards.labels | nindent 4 }}
+data:
+  {{ $full }}.json: {{ .Files.Get "files/dashboard.json" | toJson }}
+{{- end }}

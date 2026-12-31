@@ -1,0 +1,87 @@
+{{- $v := .Values -}}{{- $full := include "common.names.fullname" . -}}{{- $web := dict "context" $ "component" "web" -}}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" $web | nindent 4 }}
+spec:
+  # Always one: Vaultwarden tells the open apps about changes itself, and a second pod would not know of the first one's.
+  replicas: 1
+  podManagementPolicy: Parallel      # so that a corrected setting also replaces a pod that never became ready
+  serviceName: {{ $full }}
+  selector:
+    matchLabels: {{- include "common.labels.selector" $web | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "common.labels.selector" $web | nindent 8 }}
+        vaultwarden-database: "true"
+        {{- with $v.commonLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with $v.podAnnotations }}
+      annotations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      {{- include "vw.pod" . | nindent 6 }}
+      {{- with $v.affinity }}
+      affinity: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      terminationGracePeriodSeconds: 30
+      {{- if include "vw.prepare" . }}
+      initContainers:
+        {{- include "vw.prepareStep" (merge (dict "admin" true) .) | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: vaultwarden
+          image: {{ include "common.images.image" (dict "image" $v.image "context" $) }}
+          imagePullPolicy: {{ $v.image.pullPolicy }}
+          {{- include "common.security.container" . | nindent 10 }}
+          env: {{- include "vw.env" . | nindent 12 }}
+          {{- with $v.vaultwarden.envFrom }}
+          envFrom: {{- toYaml . | nindent 12 }}
+          {{- end }}
+          ports:
+            - {name: http, containerPort: 8080}
+          startupProbe: {httpGet: {path: /alive, port: http}, periodSeconds: 2, timeoutSeconds: 5, failureThreshold: 300}
+          readinessProbe: {httpGet: {path: /alive, port: http}, periodSeconds: 5, timeoutSeconds: 5}
+          # Does not ask the database: while that is away, a restart would not help.
+          livenessProbe: {httpGet: {path: /api/config, port: http}, periodSeconds: 20, timeoutSeconds: 10, failureThreshold: 6}
+          resources: {{- include "vw.resources" . | nindent 12 }}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+            - {name: tmp, mountPath: /tmp}
+            {{- if include "vw.prepare" . }}
+            - {name: prepared, mountPath: /prepared, readOnly: true}
+            {{- end }}
+      volumes:
+        - {name: tmp, emptyDir: {}}
+        {{- if include "vw.prepare" . }}
+        - {name: scripts, configMap: {name: {{ $full }}-scripts}}
+        - {name: prepared, emptyDir: {medium: Memory, sizeLimit: 8Mi}}
+        {{- end }}
+        {{- if $v.vaultwarden.admin.enabled }}
+        - {name: admin, secret: {secretName: {{ include "vw.secret" . }}, items: [{key: admin-token, path: admin-token}]}}
+        {{- end }}
+        {{- with $v.trustedCA.existingConfigMap }}
+        - {name: company-ca, configMap: {name: {{ . }}}}
+        {{- end }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        labels: {{- include "common.labels.selector" $web | nindent 10 }}
+      spec:
+        accessModes: [{{ $v.persistence.data.accessMode }}]
+        {{- with $v.persistence.data.storageClass }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources: {requests: {storage: {{ $v.persistence.data.size }}}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" $web | nindent 4 }}
+spec:
+  ports: [{name: http, port: 8080, targetPort: http, protocol: TCP}]
+  selector: {{- include "common.labels.selector" $web | nindent 4 }}
