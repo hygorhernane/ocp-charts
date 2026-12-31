@@ -1,0 +1,151 @@
+{{- $full := include "common.names.fullname" . -}}{{- $v := .Values -}}{{- $volume := eq (include "ca.volume" .) "true" -}}
+{{- $sel := include "common.labels.selector" (dict "context" $ "component" "server") -}}
+{{- $lab := include "common.labels.standard" (dict "context" $ "component" "server") -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}
+  labels:
+    {{- $lab | nindent 4 }}
+    step-ca-service: server
+spec:
+  ports:
+    - {name: https, port: 9000, targetPort: 9000, protocol: TCP}
+    - {name: https-443, port: 443, targetPort: 9000, protocol: TCP}      # the same, for addresses without a number
+    {{- if $v.monitoring.serviceMonitor.enabled }}
+    - {name: metrics, port: 9090, targetPort: 9090, protocol: TCP}
+    {{- end }}
+  selector: {{- $sel | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $full }}
+  labels: {{- $lab | nindent 4 }}
+spec:
+  replicas: {{ include "ca.replicas" . }}
+  serviceName: {{ $full }}
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels: {{- $sel | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- $lab | nindent 8 }}
+      annotations:
+        checksum/config: {{ printf "%s%s%s" (include "ca.config" .) (.Files.Get "files/scripts/start.py") (toJson $v.database) | sha256sum }}
+        {{- with $v.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- include "ca.pod" . | nindent 6 }}
+      terminationGracePeriodSeconds: 40
+      {{- if $v.ha.enabled }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {{- $sel | nindent 14 }}
+      {{- end }}
+      initContainers:
+        - name: settings
+          command: [python3, /scripts/start.py]
+          {{- include "ca.python" . | nindent 10 }}
+          env:
+            - {name: PYTHONUNBUFFERED, value: "1"}
+            - {name: ADMIN, value: {{ $v.provisioners.admin.name | quote }}}
+            {{- if eq $v.database.mode "external" }}
+            - {name: DB_HOST, value: {{ $v.database.external.host | quote }}}
+            - {name: DB_PORT, value: {{ $v.database.external.port | quote }}}
+            - {name: DB_SSLMODE, value: {{ $v.database.external.sslMode | quote }}}
+            - {name: DB_NAME, value: {{ $v.database.name | quote }}}
+            - {name: DB_USER, value: {{ $v.database.user | quote }}}
+            - {name: DB_PASSWORD, valueFrom: {secretKeyRef: {name: {{ $v.database.external.existingSecret }}, key: db-password}}}
+            {{- end }}
+          volumeMounts:
+            - {name: run, mountPath: /run/ca}
+            - {name: data, mountPath: /data}
+            - {name: config, mountPath: /config, readOnly: true}
+            - {name: scripts, mountPath: /scripts, readOnly: true}
+            - {name: ca, mountPath: /ca, readOnly: true}
+            {{- if $v.provisioners.admin.enabled }}
+            - {name: provisioner, mountPath: /provisioner, readOnly: true}
+            {{- end }}
+            {{- if $v.trustedCA.existingConfigMap }}
+            - {name: company-ca, mountPath: /company-ca, readOnly: true}
+            {{- end }}
+      containers:
+        - name: step-ca
+          image: {{ include "common.images.image" (dict "image" $v.image "context" $) }}
+          imagePullPolicy: {{ $v.image.pullPolicy }}
+          {{- include "common.security.container" . | nindent 10 }}
+          args: {{ concat (list "/run/ca/ca.json" "--password-file=/run/ca/password") $v.stepca.extraArgs | toJson }}
+          env:
+            - {name: STEPPATH, value: /run/ca}
+            - {name: HOME, value: /run/ca}
+          ports:
+            - {name: https, containerPort: 9000}
+            {{- if $v.monitoring.serviceMonitor.enabled }}
+            - {name: metrics, containerPort: 9090}
+            {{- end }}
+          startupProbe: {httpGet: {path: /health, port: 9000, scheme: HTTPS}, periodSeconds: 2, timeoutSeconds: 5, failureThreshold: 150}
+          readinessProbe: {httpGet: {path: /health, port: 9000, scheme: HTTPS}, periodSeconds: 5, timeoutSeconds: 5}
+          livenessProbe: {httpGet: {path: /health, port: 9000, scheme: HTTPS}, periodSeconds: 20, timeoutSeconds: 10, failureThreshold: 6}
+          {{- if $v.ha.enabled }}
+          lifecycle: {preStop: {sleep: {seconds: 8}}}      # until nobody is sent here any more
+          {{- end }}
+          resources: {{- include "ca.resources" . | nindent 12 }}
+          volumeMounts:
+            - {name: run, mountPath: /run/ca}
+            - {name: data, mountPath: /data}
+            - {name: ca, mountPath: /ca, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - {name: run, emptyDir: {medium: Memory, sizeLimit: 16Mi}}      # passwords are written here, not to a disk
+        - {name: tmp, emptyDir: {}}
+        - {name: config, configMap: {name: {{ $full }}}}
+        - {name: scripts, configMap: {name: {{ $full }}-scripts}}
+        # Until the Job has made these Secrets, the pod waits. The key of the root certificate is not among them.
+        - {name: ca, secret: {secretName: {{ include "ca.secret" . }}}}
+        {{- if $v.provisioners.admin.enabled }}
+        - {name: provisioner, secret: {secretName: {{ include "ca.name" . }}-provisioner, items: [{key: key.json, path: key.json}, {key: encrypted-key, path: encrypted-key}]}}
+        {{- end }}
+        {{- with $v.trustedCA.existingConfigMap }}
+        - {name: company-ca, configMap: {name: {{ . }}}}
+        {{- end }}
+        {{- if not $volume }}
+        - {name: data, emptyDir: {}}
+        {{- end }}
+      {{- with $v.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $v.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $v.affinity }}
+      affinity: {{- toYaml . | nindent 8 }}
+      {{- end }}
+  {{- if $volume }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        labels: {{- $sel | nindent 10 }}
+      spec:
+        accessModes: [{{ $v.persistence.data.accessMode }}]
+        {{- with $v.persistence.data.storageClass }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources: {requests: {storage: {{ $v.persistence.data.size }}}}
+  {{- end }}
+{{- if $v.ha.enabled }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $full }}
+  labels: {{- $lab | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {{- $sel | nindent 6 }}
+{{- end }}

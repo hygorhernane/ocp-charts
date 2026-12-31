@@ -1,0 +1,62 @@
+{{- if .Values.demo.enabled }}
+{{- $full := include "common.names.fullname" . -}}{{- $labels := include "common.labels.standard" (dict "context" $ "component" "demo") }}
+{{- $sel := include "common.labels.selector" (dict "context" $ "component" "demo") }}{{- $host := printf "%s-demo.%s.svc" $full .Release.Namespace }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}-demo
+  labels: {{- $labels | nindent 4 }}
+spec:
+  ports: [{name: https, port: 8443, targetPort: 8443, protocol: TCP}]
+  selector: {{- $sel | nindent 4 }}
+---
+# How any program can do it: the first container gets a certificate, the second one renews it as long as the pod lives.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $full }}-demo
+  labels: {{- $labels | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {{- $sel | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- $labels | nindent 8 }}
+      annotations:
+        checksum/demo: {{ .Files.Get "files/scripts/demo.py" | sha256sum }}
+    spec:
+      {{- include "ca.pod" . | nindent 6 }}
+      initContainers:
+        - name: certificate
+          command: {{ include "ca.issue" (dict "context" $ "name" $host "to" "/tls/demo" "extra" (list "--san" $host "--san" "localhost" "--not-after" "10m")) }}
+          {{- include "ca.step" . | nindent 10 }}
+          env: [{name: STEPPATH, value: /tls}, {name: HOME, value: /tls}]
+          volumeMounts:
+            - {name: tls, mountPath: /tls}
+            - {name: root, mountPath: /root-ca, readOnly: true}
+            - {name: provisioner, mountPath: /provisioner, readOnly: true}
+      containers:
+        - name: web
+          command: [python3, /scripts/demo.py]
+          {{- include "ca.python" . | nindent 10 }}
+          env: [{name: PYTHONUNBUFFERED, value: "1"}, {name: CA, value: {{ include "ca.host" . }}}]
+          ports: [{name: https, containerPort: 8443}]
+          readinessProbe: {httpGet: {path: /, port: 8443, scheme: HTTPS}, periodSeconds: 5, timeoutSeconds: 5}
+          volumeMounts:
+            - {name: tls, mountPath: /tls, readOnly: true}
+            - {name: root, mountPath: /root-ca, readOnly: true}
+            - {name: scripts, mountPath: /scripts, readOnly: true}
+        - name: renew
+          command: [step, ca, renew, --daemon, --force, --ca-url, "https://{{ include "ca.host" . }}:9000", --root, /root-ca/ca.crt, /tls/demo.crt, /tls/demo.key]
+          {{- include "ca.step" . | nindent 10 }}
+          env: [{name: STEPPATH, value: /tls}, {name: HOME, value: /tls}]
+          volumeMounts:
+            - {name: tls, mountPath: /tls}
+            - {name: root, mountPath: /root-ca, readOnly: true}
+      volumes:
+        - {name: tls, emptyDir: {medium: Memory, sizeLimit: 8Mi}}
+        - {name: root, configMap: {name: {{ include "ca.name" . }}-root}}
+        - {name: provisioner, secret: {secretName: {{ include "ca.name" . }}-provisioner, items: [{key: password, path: password}]}}
+        - {name: scripts, configMap: {name: {{ $full }}-scripts}}
+{{- end }}

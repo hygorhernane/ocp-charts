@@ -1,0 +1,37 @@
+{{- $full := include "common.names.fullname" . -}}{{- $ns := .Release.Namespace -}}{{- $sch := include "ch.scheme" . -}}{{- $http := include "ch.http" . -}}
+ClickHouse {{ .Chart.AppVersion }} is being installed in namespace {{ $ns }}{{ if eq (include "ch.cluster" .) "true" }}: {{ .Values.shards }} {{ ternary "shard" "shards" (eq (int .Values.shards) 1) }} with {{ include "ch.replicas" . }} {{ ternary "copy" "copies" (eq (include "ch.replicas" .) "1") }} each, and {{ .Values.keeper.replicas }} ClickHouse Keeper{{ end }}.
+
+HTTP:      {{ include "ch.url" . }}
+Native:    {{ $full }}.{{ $ns }}.svc:{{ include "ch.native" . }}
+{{- if ne (include "common.exposure.type" .) "none" }}
+Outside:   https://{{ .Values.exposure.host }}    (a page for SQL is at /play)
+{{- else }}
+SQL page:  kubectl -n {{ $ns }} port-forward svc/{{ $full }} {{ $http }}    then {{ $sch }}://localhost:{{ $http }}/play
+{{- end }}
+Databases: {{ join ", " .Values.clickhouse.databases }}
+User:      admin may do everything
+Password:  kubectl -n {{ $ns }} get secret {{ include "ch.secret" . }} -o jsonpath='{.data.admin-password}' | base64 -d
+{{- range .Values.auth.accounts }}
+Account:   {{ .name }}, password in the Secret {{ include "ch.account" (list $ .) }}
+{{- end }}
+{{- if .Values.tls.enabled }}
+Encrypted: programs need the certificate ca.crt from the Secret {{ include "ch.tlsSecret" . }}
+{{- end }}
+
+Check:     helm test {{ .Release.Name }} -n {{ $ns }}
+{{- if eq (include "ch.cluster" .) "true" }}
+
+In a cluster, make tables with ENGINE = ReplicatedMergeTree ORDER BY ...: they appear on all servers by themselves, and each copy gets the rows.
+{{- end }}
+{{- if .Values.demo.enabled }}
+
+Demo: a million made-up page views. Try on the SQL page: SELECT * FROM demo.top_pages
+{{- end }}
+{{- if not .Values.persistence.data.enabled }}
+
+WARNING: persistence.data.enabled=false. Everything is gone when the pod restarts.
+{{- end }}
+{{- if and .Values.networkPolicy.enabled (not .Values.networkPolicy.from) }}
+
+Only pods of this namespace may connect{{ if ne (include "common.exposure.type" .) "none" }}, besides the public address{{ end }}. For others, set networkPolicy.from.
+{{- end }}

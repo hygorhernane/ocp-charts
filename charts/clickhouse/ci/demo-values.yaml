@@ -1,0 +1,3 @@
+# Tested profile: example data, and nothing else.
+demo: {enabled: true}
+persistence: {data: {size: 5Gi}}

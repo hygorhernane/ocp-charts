@@ -1,0 +1,20 @@
+# Tested profile: two copies, ClickHouse Keeper, encryption everywhere, accounts, backups in a bucket, a public address, monitoring.
+size: medium
+ha: {enabled: true}
+clickhouse: {databases: [shop, logs]}
+auth:
+  accounts:
+    - {name: loader, write: [shop, logs], existingSecret: loader-clickhouse}
+    - {name: grafana, read: [shop, logs]}
+tls: {enabled: true}
+persistence: {data: {size: 100Gi}}
+backup: {enabled: true}
+objectStorage: {enabled: true, endpoint: https://s3.example.com, bucket: clickhouse, existingSecret: clickhouse-s3}
+exposure:
+  type: auto
+  host: clickhouse.example.com
+  annotations: {nginx.ingress.kubernetes.io/backend-protocol: HTTPS}      # for an Ingress; a Route needs nothing
+monitoring:
+  serviceMonitor: {enabled: true}
+  rules: {enabled: true}
+  dashboards: {enabled: true}

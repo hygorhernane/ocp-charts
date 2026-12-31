@@ -1,0 +1,80 @@
+{{- $full := include "common.names.fullname" . -}}{{- $cron := $full | trunc 43 | trimSuffix "-" -}}
+{{- if .Values.demo.enabled }}
+{{- $labels := include "common.labels.standard" (dict "context" $ "component" "demo") }}
+{{- /* The name carries a hash of everything the Job runs with: a Job cannot be changed, only replaced. */}}
+{{- $what := printf "%s%s%s%s%s%s%s" (include "ch.pod" .) (include "ch.python" .) (include "ch.python.env" .) (include "ch.python.volumes" .) $labels (.Files.Get "files/scripts/demo.py") (.Files.Get "files/scripts/ch.py") }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $cron }}-demo-{{ $what | sha256sum | trunc 8 }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  backoffLimit: 5
+  template:
+    metadata:
+      labels: {{- $labels | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      {{- include "ch.pod" . | nindent 6 }}
+      containers:
+        - name: demo
+          command: [python3, /scripts/demo.py]
+          {{- include "ch.python" . | nindent 10 }}
+          env: {{- include "ch.python.env" . | nindent 12 }}
+          volumeMounts: {{- include "ch.python.mounts" . | nindent 12 }}
+      volumes: {{- include "ch.python.volumes" . | nindent 8 }}
+{{- end }}
+{{- if .Values.backup.enabled }}
+{{- $labels := include "common.labels.standard" (dict "context" $ "component" "backup") }}{{- $o := .Values.objectStorage }}
+{{- range $what := list "backup" "restore" }}
+---
+{{- if eq $what "restore" }}
+# Never runs by itself: kubectl create job <name> --from=cronjob/{{ $cron }}-restore
+{{- end }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $cron }}-{{ $what }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  schedule: {{ $.Values.backup.schedule | quote }}
+  suspend: {{ eq $what "restore" }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    metadata:
+      labels: {{- $labels | nindent 8 }}
+    spec:
+      backoffLimit: {{ ternary 2 0 (eq $what "backup") }}
+      template:
+        metadata:
+          labels: {{- $labels | nindent 12 }}
+        spec:
+          restartPolicy: Never
+          {{- include "ch.pod" $ | nindent 10 }}
+          containers:
+            - name: {{ $what }}
+              command: [python3, /scripts/backup.py, {{ $what }}]
+              {{- include "ch.python" $ | nindent 14 }}
+              env:
+                {{- include "ch.python.env" $ | nindent 16 }}
+                {{- include "ch.s3" $ | nindent 16 }}
+                - {name: S3_ENDPOINT, value: {{ $o.endpoint | quote }}}
+                - {name: S3_REGION, value: {{ $o.region | quote }}}
+                - {name: S3_BUCKET, value: {{ $o.bucket | quote }}}
+                - {name: S3_PREFIX, value: {{ include "ch.prefix" $ | quote }}}
+                - {name: KEEP, value: {{ $.Values.backup.keep | quote }}}
+                - {name: RESTORE, value: {{ $.Values.backup.restore | quote }}}
+              volumeMounts:
+                {{- include "ch.python.mounts" $ | nindent 16 }}
+                {{- if $.Values.trustedCA.existingConfigMap }}
+                - {name: company-ca, mountPath: /company-ca, readOnly: true}
+                {{- end }}
+          volumes:
+            {{- include "ch.python.volumes" $ | nindent 12 }}
+            {{- with $.Values.trustedCA.existingConfigMap }}
+            - {name: company-ca, configMap: {name: {{ . }}}}
+            {{- end }}
+{{- end }}
+{{- end }}

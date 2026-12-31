@@ -1,0 +1,30 @@
+apiVersion: v2
+name: step-ca
+description: step-ca, a certificate authority of your own - servers get and renew their certificates by themselves, with ACME as at Let's Encrypt, also through cert-manager. For OpenShift and any Kubernetes.
+type: application
+version: 0.1.0
+appVersion: "0.31.0"
+kubeVersion: ">=1.29.0-0"
+home: https://github.com/hygorhernane/ocp-charts/tree/main/charts/step-ca
+icon: https://raw.githubusercontent.com/hygorhernane/ocp-charts/main/charts/step-ca/icon.svg
+sources:
+  - https://github.com/hygorhernane/ocp-charts/tree/main/charts/step-ca
+  - https://github.com/hygorhernane/ocp-images/tree/main/apps/step-ca
+  - https://github.com/smallstep/certificates
+maintainers:
+  - name: Hygor Hernane
+    url: https://github.com/hygorhernane
+keywords: [step-ca, certificates, acme, pki, tls, cert-manager, openshift]
+dependencies:
+  - name: common
+    version: 0.1.x
+    repository: file://../common
+annotations:
+  charts.openshift.io/name: step-ca
+  charts.openshift.io/provider: Hygor Hernane
+  charts.openshift.io/supportURL: https://github.com/hygorhernane/ocp-charts/issues
+  artifacthub.io/license: Apache-2.0
+  artifacthub.io/containsSecurityUpdates: "false"
+  artifacthub.io/changes: |
+    - kind: added
+      description: First version

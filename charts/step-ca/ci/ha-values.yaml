@@ -1,0 +1,3 @@
+# Tested profile: two servers with a PostgreSQL server of your own.
+ha: {enabled: true}
+database: {mode: external, external: {host: postgresql.example.com, existingSecret: step-ca-db}}

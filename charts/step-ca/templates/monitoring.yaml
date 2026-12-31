@@ -1,0 +1,92 @@
+{{- $full := include "common.names.fullname" . -}}{{- $m := .Values.monitoring -}}
+{{- if $m.serviceMonitor.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "server") | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "common.labels.selector" (dict "context" $ "component" "server") | nindent 6 }}
+      step-ca-service: server
+  endpoints:
+    - port: metrics
+      path: /metrics
+      interval: {{ $m.serviceMonitor.interval }}
+{{- end }}
+{{- if $m.rules.enabled }}
+{{- $ns := .Release.Namespace }}{{- $s := printf "namespace=%q,service=%q" $ns $full }}{{- $n := int (include "ca.replicas" .) }}
+{{- $ready := printf "kube_statefulset_status_replicas_ready{namespace=%q,statefulset=%q}" $ns $full }}
+{{- $cron := $full | trunc 44 | trimSuffix "-" }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "server") | nindent 4 }}
+spec:
+  groups:
+    - name: {{ $full }}
+      rules:
+        - alert: StepCaDown
+          expr: {{ printf "%s < 1" $ready | quote }}
+          for: 2m
+          labels: {severity: critical}
+          annotations: {summary: "step-ca {{ $full }} does not answer: no certificate can be made or renewed. Those that last {{ .Values.certificates.defaultDuration }} end soon"}
+        {{- if gt $n 1 }}
+        - alert: StepCaServerMissing
+          expr: {{ printf "%s < %d" $ready $n | quote }}
+          for: 10m
+          labels: {severity: warning}
+          annotations: {summary: "step-ca {{ $full }}: fewer than {{ $n }} servers run"}
+        {{- end }}
+        - alert: StepCaNumbersMissing
+          expr: {{ printf "count(up{%s} == 1) < %d or absent(up{%s})" $s $n $s | quote }}
+          for: 10m
+          labels: {severity: warning}
+          annotations: {summary: "step-ca {{ $full }}: the numbers cannot be read, so the other alerts are partly blind"}
+        - alert: StepCaRequestsFail
+          expr: {{ printf "sum by (provisioner) (increase(step_ca_x509_signed_total{%s,success=\"false\"}[15m])) + (sum by (provisioner) (increase(step_ca_x509_renewed_total{%s,success=\"false\"}[15m])) or sum by (provisioner) (step_ca_x509_signed_total{%s} * 0)) > 5" $s $s $s | quote }}
+          for: 5m
+          labels: {severity: warning}
+          annotations: {summary: "step-ca {{ $full }}: more than 5 requests of {{ "{{ $labels.provisioner }}" }} failed or were refused in 15 minutes. The log says why"}
+        # The last run did not succeed. Ends by itself with the next good one.
+        - alert: StepCaOwnCertificateEnds
+          expr: {{ printf "kube_cronjob_status_last_schedule_time{namespace=%q,cronjob=\"%s-check\"} > (kube_cronjob_status_last_successful_time{namespace=%q,cronjob=\"%s-check\"} or kube_cronjob_status_last_schedule_time{namespace=%q,cronjob=\"%s-check\"} * 0)" $ns $cron $ns $cron $ns $cron | quote }}
+          for: 10m
+          labels: {severity: critical}
+          annotations: {summary: "step-ca {{ $full }}: the daily check failed. The root or the intermediate certificate ends in fewer than {{ $m.rules.certificateDays }} days, or the authority did not answer. See the log of the Job {{ $cron }}-check-..."}
+        {{- if eq (include "ca.volume" .) "true" }}
+        - alert: StepCaDataVolumeAlmostFull
+          expr: {{ printf "kubelet_volume_stats_available_bytes{namespace=%q,persistentvolumeclaim=\"data-%s-0\"} / kubelet_volume_stats_capacity_bytes < 0.15" $ns $full | quote }}
+          for: 10m
+          labels: {severity: critical}
+          annotations: {summary: "step-ca {{ $full }}: less than 15% of the volume is free. When it is full, no certificate can be made"}
+        {{- end }}
+        {{- if .Values.backup.enabled }}
+        {{- if .Values.persistence.backup.enabled }}
+        - alert: StepCaBackupVolumeAlmostFull
+          expr: {{ printf "kubelet_volume_stats_available_bytes{namespace=%q,persistentvolumeclaim=\"%s-backup\"} / kubelet_volume_stats_capacity_bytes < 0.15" $ns $full | quote }}
+          labels: {severity: warning}
+          annotations: {summary: "step-ca {{ $full }}: less than 15% of the backup volume is free"}
+        {{- end }}
+        - alert: StepCaBackupFailed
+          expr: {{ printf "kube_cronjob_status_last_schedule_time{namespace=%q,cronjob=\"%s-backup\"} > (kube_cronjob_status_last_successful_time{namespace=%q,cronjob=\"%s-backup\"} or kube_cronjob_status_last_schedule_time{namespace=%q,cronjob=\"%s-backup\"} * 0)" $ns $cron $ns $cron $ns $cron | quote }}
+          for: 10m
+          labels: {severity: warning}
+          annotations: {summary: "step-ca {{ $full }}: the last backup did not succeed"}
+        {{- end }}
+{{- end }}
+{{- if $m.dashboards.enabled }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-dashboard
+  labels:
+    {{- include "common.labels.standard" (dict "context" $ "component" "server") | nindent 4 }}
+    {{- toYaml $m.dashboards.labels | nindent 4 }}
+data:
+  {{ $full }}.json: {{ .Files.Get "files/dashboard.json" | toJson }}
+{{- end }}

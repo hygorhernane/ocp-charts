@@ -1,0 +1,137 @@
+{{- $full := include "common.names.fullname" . -}}{{- $v := .Values -}}
+{{- if $v.backup.enabled }}
+{{- $labels := include "common.labels.standard" (dict "context" $ "component" "backup") }}
+{{- $o := $v.objectStorage }}{{- $vol := $v.persistence.backup }}
+{{- range $what := list "backup" "restore" }}
+---
+{{- if eq $what "restore" }}
+# Never runs by itself: kubectl create job <name> --from=cronjob/{{ $full | trunc 44 | trimSuffix "-" }}-restore
+{{- end }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $full | trunc 44 | trimSuffix "-" }}-{{ $what }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  schedule: {{ $v.backup.schedule | quote }}
+  suspend: {{ eq $what "restore" }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    metadata:
+      labels: {{- $labels | nindent 8 }}
+    spec:
+      backoffLimit: {{ ternary 0 2 (eq $what "restore") }}
+      template:
+        metadata:
+          labels: {{- $labels | nindent 12 }}
+        spec:
+          restartPolicy: Never
+          {{- include "ca.pod" $ | nindent 10 }}
+          affinity:      # on the server's node, because it reads the same volume
+            podAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - topologyKey: kubernetes.io/hostname
+                  labelSelector:
+                    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "server") | nindent 22 }}
+          {{- with $v.tolerations }}
+          tolerations: {{- toYaml . | nindent 12 }}
+          {{- end }}
+          containers:
+            - name: {{ $what }}
+              command: [python3, /scripts/backup.py, {{ ternary "save" "restore" (eq $what "backup") }}]
+              {{- include "ca.python" $ | nindent 14 }}
+              env:
+                - {name: PYTHONDONTWRITEBYTECODE, value: "1"}
+                - {name: PYTHONUNBUFFERED, value: "1"}
+                - {name: KEEP, value: {{ $v.backup.keep | quote }}}
+                - {name: RESTORE, value: {{ $v.backup.restore | quote }}}
+                - {name: NAMESPACE, value: {{ $.Release.Namespace }}}
+                - {name: POD, value: {{ $full }}-0}
+                {{- if $o.enabled }}
+                - {name: S3_ENDPOINT, value: {{ $o.endpoint | quote }}}
+                - {name: S3_REGION, value: {{ $o.region | quote }}}
+                - {name: S3_BUCKET, value: {{ $o.bucket | quote }}}
+                - {name: S3_PREFIX, value: {{ default (printf "%s/%s" $.Release.Namespace $full) $o.prefix | quote }}}
+                - {name: S3_ID, valueFrom: {secretKeyRef: {name: {{ $o.existingSecret }}, key: {{ $o.accessKeyKey }}}}}
+                - {name: S3_KEY, valueFrom: {secretKeyRef: {name: {{ $o.existingSecret }}, key: {{ $o.secretKeyKey }}}}}
+                {{- end }}
+              volumeMounts:
+                - {name: scripts, mountPath: /scripts, readOnly: true}
+                - {name: data, mountPath: /data, readOnly: {{ eq $what "backup" }}}
+                - {name: backup, mountPath: /backup}
+                - {name: tmp, mountPath: /tmp}
+                {{- if $v.trustedCA.existingConfigMap }}
+                - {name: company-ca, mountPath: /company-ca, readOnly: true}
+                {{- end }}
+          volumes:
+            - {name: scripts, configMap: {name: {{ $full }}-scripts}}
+            - {name: data, persistentVolumeClaim: {claimName: data-{{ $full }}-0}}
+            - {name: tmp, emptyDir: {}}
+            {{- with $v.trustedCA.existingConfigMap }}
+            - {name: company-ca, configMap: {name: {{ . }}}}
+            {{- end }}
+            {{- if $vol.enabled }}
+            - {name: backup, persistentVolumeClaim: {claimName: {{ $full }}-backup}}
+            {{- else }}
+            - {name: backup, emptyDir: {}}
+            {{- end }}
+{{- end }}
+{{- if $vol.enabled }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $full }}-backup
+  labels: {{- $labels | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: [{{ $vol.accessMode }}]
+  {{- with $vol.storageClass }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources: {requests: {storage: {{ $vol.size }}}}
+{{- end }}
+{{- end }}
+{{- if $v.monitoring.rules.enabled }}
+{{- $labels := include "common.labels.standard" (dict "context" $ "component" "check") }}
+---
+# Prometheus cannot see how long the authority's own certificates last. This Job looks once a day and fails in time; an alert reports it.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $full | trunc 44 | trimSuffix "-" }}-check
+  labels: {{- $labels | nindent 4 }}
+spec:
+  schedule: "10 6 * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    metadata:
+      labels: {{- $labels | nindent 8 }}
+    spec:
+      backoffLimit: 2
+      template:
+        metadata:
+          labels: {{- $labels | nindent 12 }}
+        spec:
+          restartPolicy: Never
+          {{- include "ca.pod" . | nindent 10 }}
+          containers:
+            - name: check
+              command: [python3, /scripts/check.py]
+              {{- include "ca.python" . | nindent 14 }}
+              env:
+                - {name: PYTHONUNBUFFERED, value: "1"}
+                - {name: DAYS, value: {{ $v.monitoring.rules.certificateDays | quote }}}
+                - {name: URL, value: "https://{{ include "ca.host" . }}:9000"}
+              volumeMounts:
+                - {name: scripts, mountPath: /scripts, readOnly: true}
+                - {name: ca, mountPath: /ca, readOnly: true}
+          volumes:
+            - {name: scripts, configMap: {name: {{ $full }}-scripts}}
+            - {name: ca, secret: {secretName: {{ include "ca.secret" . }}, items: [{key: root_ca.crt, path: root_ca.crt}, {key: intermediate_ca.crt, path: intermediate_ca.crt}]}}
+{{- end }}

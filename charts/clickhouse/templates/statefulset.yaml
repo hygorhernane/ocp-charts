@@ -1,0 +1,187 @@
+{{- $full := include "common.names.fullname" . -}}{{- $name := include "ch.name" . -}}{{- $cluster := eq (include "ch.cluster" .) "true" -}}
+{{- $sel := include "common.labels.selector" (dict "context" $ "component" "server") -}}
+{{- $lab := include "common.labels.standard" (dict "context" $ "component" "server") -}}
+{{- $http := include "ch.http" . -}}{{- $native := include "ch.native" . -}}{{- $data := .Values.persistence.data -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}
+  labels: {{- $lab | nindent 4 }}
+spec:
+  ports:
+    - {name: http, port: {{ $http }}, targetPort: {{ $http }}, protocol: TCP}
+    - {name: native, port: {{ $native }}, targetPort: {{ $native }}, protocol: TCP}
+  selector: {{- $sel | nindent 4 }}
+---
+# Gives every server a fixed name; also for servers that are not ready, because they must find each other to become ready.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "ch.headless" . }}
+  labels:
+    {{- $lab | nindent 4 }}
+    clickhouse-service: numbers
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  ports:
+    - {name: http, port: {{ $http }}, targetPort: {{ $http }}}
+    - {name: native, port: {{ $native }}, targetPort: {{ $native }}}
+    - {name: metrics, port: 9363, targetPort: 9363}
+    {{- if $cluster }}
+    {{- if not .Values.tls.enabled }}
+    - {name: servers, port: 9440, targetPort: 9440}
+    {{- end }}
+    - {name: copies, port: 9010, targetPort: 9010}
+    {{- end }}
+  selector: {{- $sel | nindent 4 }}
+{{- range $s := until (int .Values.shards) }}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $name }}-s{{ $s }}
+  labels: {{- $lab | nindent 4 }}
+  annotations:
+    clickhouse/cluster: {{ $cluster | quote }}
+spec:
+  replicas: {{ include "ch.replicas" $ }}
+  serviceName: {{ include "ch.headless" $ }}
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels:
+      {{- $sel | nindent 6 }}
+      clickhouse-shard: {{ $s | quote }}
+  template:
+    metadata:
+      labels:
+        {{- $lab | nindent 8 }}
+        clickhouse-shard: {{ $s | quote }}
+      annotations:
+        checksum/config: {{ printf "%s%s%s%s" (include "ch.config" $) (include "ch.wanted" $) ($.Files.Get "files/scripts/prepare.py") ($.Files.Get "files/scripts/ch.py") | sha256sum }}
+        {{- with $.Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- include "ch.pod" $ | nindent 6 }}
+      terminationGracePeriodSeconds: 90
+      {{- if $.Values.ha.enabled }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              {{- $sel | nindent 14 }}
+              clickhouse-shard: {{ $s | quote }}
+      {{- end }}
+      initContainers:
+        - name: prepare
+          command: [python3, /scripts/prepare.py]
+          {{- include "ch.python" $ | nindent 10 }}
+          env:
+            {{- include "ch.python.env" $ | nindent 12 }}
+            - {name: POD_NAME, valueFrom: {fieldRef: {fieldPath: metadata.name}}}
+            - {name: SHARD, value: {{ $s | quote }}}
+            {{- if $cluster }}
+            - {name: KEEPERS, value: {{ include "ch.keepers" $ | quote }}}
+            {{- end }}
+          volumeMounts:
+            - {name: scripts, mountPath: /scripts, readOnly: true}
+            - {name: config, mountPath: /config, readOnly: true}
+            - {name: users, mountPath: /users}
+            - {name: run, mountPath: /run/ch}
+            - {name: data, mountPath: /data, readOnly: true}
+            {{- if $.Values.auth.accounts }}
+            - {name: accounts, mountPath: /accounts, readOnly: true}
+            {{- end }}
+            {{- if eq (include "ch.needsTls" $) "true" }}
+            - {name: tls, mountPath: /tls, readOnly: true}
+            {{- end }}
+            {{- if $.Values.trustedCA.existingConfigMap }}
+            - {name: company-ca, mountPath: /company-ca, readOnly: true}
+            {{- end }}
+      containers:
+        - name: clickhouse
+          image: {{ include "common.images.image" (dict "image" $.Values.image "context" $) }}
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          {{- include "common.security.container" $ | nindent 10 }}
+          env:
+            - {name: POD_NAME, valueFrom: {fieldRef: {fieldPath: metadata.name}}}
+            {{- if $cluster }}
+            - {name: SHARD, value: {{ $s | quote }}}
+            - {name: POD_ADDRESS, value: $(POD_NAME).{{ include "ch.headless" $ }}.{{ $.Release.Namespace }}.svc}
+            - {name: CLUSTER_SECRET, valueFrom: {secretKeyRef: {name: {{ $full }}-cluster, key: secret}}}
+            {{- end }}
+            {{- if $.Values.objectStorage.enabled }}
+            {{- include "ch.s3" $ | nindent 12 }}
+            {{- end }}
+          ports:
+            - {name: http, containerPort: {{ $http }}}
+            - {name: native, containerPort: {{ $native }}}
+            - {name: metrics, containerPort: 9363}
+            {{- if $cluster }}
+            {{- if not $.Values.tls.enabled }}
+            - {name: servers, containerPort: 9440}
+            {{- end }}
+            - {name: copies, containerPort: 9010}
+            {{- end }}
+          startupProbe: {httpGet: {path: /ping, port: {{ $http }}, scheme: {{ include "ch.scheme" $ | upper }}}, periodSeconds: 2, timeoutSeconds: 5, failureThreshold: 1800}
+          readinessProbe: {httpGet: {path: /ping, port: {{ $http }}, scheme: {{ include "ch.scheme" $ | upper }}}, periodSeconds: 5, timeoutSeconds: 5}
+          livenessProbe: {httpGet: {path: /ping, port: {{ $http }}, scheme: {{ include "ch.scheme" $ | upper }}}, periodSeconds: 20, timeoutSeconds: 10, failureThreshold: 6}
+          resources: {{- include "ch.resources" $ | nindent 12 }}
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/clickhouse}
+            - {name: config, mountPath: /etc/clickhouse-server/config.d, readOnly: true}
+            - {name: users, mountPath: /etc/clickhouse-server/users.d, readOnly: true}
+            - {name: run, mountPath: /run/ch, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+            {{- if eq (include "ch.needsTls" $) "true" }}
+            - {name: tls, mountPath: /tls, readOnly: true}
+            {{- end }}
+      volumes:
+        - {name: scripts, configMap: {name: {{ $full }}-scripts}}
+        - {name: config, configMap: {name: {{ $full }}}}
+        - {name: users, emptyDir: {medium: Memory, sizeLimit: 8Mi}}
+        - {name: run, emptyDir: {medium: Memory, sizeLimit: 8Mi}}
+        - {name: tmp, emptyDir: {}}
+        {{- if $.Values.auth.accounts }}
+        {{- include "ch.accounts.volume" $ | nindent 8 }}
+        {{- end }}
+        {{- if eq (include "ch.needsTls" $) "true" }}
+        - {name: tls, secret: {secretName: {{ include "ch.tlsSecret" $ }}}}
+        {{- end }}
+        {{- with $.Values.trustedCA.existingConfigMap }}
+        - {name: company-ca, configMap: {name: {{ . }}}}
+        {{- end }}
+        {{- if not $data.enabled }}
+        - {name: data, emptyDir: {}}
+        {{- end }}
+      {{- include "ch.placement" $ | nindent 6 }}
+  {{- if $data.enabled }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        labels: {{- $sel | nindent 10 }}
+      spec:
+        accessModes: [{{ $data.accessMode }}]
+        {{- with $data.storageClass }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources: {requests: {storage: {{ $data.size }}}}
+  {{- end }}
+{{- if $.Values.ha.enabled }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $name }}-s{{ $s }}
+  labels: {{- $lab | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      {{- $sel | nindent 6 }}
+      clickhouse-shard: {{ $s | quote }}
+{{- end }}
+{{- end }}

@@ -1,0 +1,26 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ include "common.names.fullname" . }}-test
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "test") | nindent 4 }}
+  annotations:
+    helm.sh/hook: test
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  restartPolicy: Never
+  {{- include "ch.pod" . | nindent 2 }}
+  containers:
+    - name: test
+      command: [python3, /scripts/test.py]
+      {{- include "ch.python" . | nindent 6 }}
+      env: {{- include "ch.python.env" . | nindent 8 }}
+      volumeMounts:
+        {{- include "ch.python.mounts" . | nindent 8 }}
+        {{- if .Values.auth.accounts }}
+        - {name: accounts, mountPath: /accounts, readOnly: true}
+        {{- end }}
+  volumes:
+    {{- include "ch.python.volumes" . | nindent 4 }}
+    {{- if .Values.auth.accounts }}
+    {{- include "ch.accounts.volume" . | nindent 4 }}
+    {{- end }}

@@ -1,0 +1,30 @@
+apiVersion: v2
+name: clickhouse
+description: ClickHouse, a database for analytics that reads billions of rows in seconds - one server, or shards and copies with ClickHouse Keeper, with accounts, encryption and backups to a bucket. For OpenShift and any Kubernetes.
+type: application
+version: 0.1.0
+appVersion: "26.3.87.14"
+kubeVersion: ">=1.29.0-0"
+home: https://github.com/hygorhernane/ocp-charts/tree/main/charts/clickhouse
+icon: https://raw.githubusercontent.com/hygorhernane/ocp-charts/main/charts/clickhouse/icon.svg
+sources:
+  - https://github.com/hygorhernane/ocp-charts/tree/main/charts/clickhouse
+  - https://github.com/hygorhernane/ocp-images/tree/main/apps/clickhouse
+  - https://github.com/ClickHouse/ClickHouse
+maintainers:
+  - name: Hygor Hernane
+    url: https://github.com/hygorhernane
+keywords: [clickhouse, analytics, olap, sql, database, columnar, openshift]
+dependencies:
+  - name: common
+    version: 0.1.x
+    repository: file://../common
+annotations:
+  charts.openshift.io/name: ClickHouse
+  charts.openshift.io/provider: Hygor Hernane
+  charts.openshift.io/supportURL: https://github.com/hygorhernane/ocp-charts/issues
+  artifacthub.io/license: Apache-2.0
+  artifacthub.io/containsSecurityUpdates: "false"
+  artifacthub.io/changes: |
+    - kind: added
+      description: First version

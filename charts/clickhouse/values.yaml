@@ -1,0 +1,136 @@
+## Option names follow CONVENTIONS.md at the repository root.
+
+global:
+  imageRegistry: ""
+  imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+commonLabels: {}
+
+image:
+  registry: quay.io
+  repository: hygorhernane/clickhouse
+  tag: "26.3.87.14-1"
+  digest: ""                     # pin in production; wins over tag
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+## small, medium or large: memory and processors of each server; explicit resources win.
+size: small
+resources: {}
+
+demo:
+  enabled: false                 # a table with a million made-up page views; as secure as without it
+
+## Decide before the first installation whether it is one server or a cluster: see "One server or a cluster" in the README.
+ha:
+  enabled: false                 # every row on several servers, kept in step by ClickHouse Keeper
+  replicas: 2                    # copies of each shard
+shards: 1                        # more than one: the rows are spread over them. For more data than one server can hold. Cannot be lowered later
+
+clickhouse:
+  databases: [app]               # made at the first start. In a cluster, tables and copies in them appear on all servers by themselves
+  logDays: 14                    # how long ClickHouse keeps its own logs (tables such as system.query_log)
+  config: {}                     # any other setting of the server, for example {max_concurrent_queries: 200}
+  profile: {}                    # settings for every query, for example {max_memory_usage: 2000000000, max_execution_time: 60}
+
+auth:                            # there is no user "default" and nobody gets in without a password
+  existingSecret: ""             # key admin-password, for the user admin. Empty: generated and kept
+  ## One for each program. Without existingSecret the chart makes the Secret <release>-clickhouse-<name> with username and password. Your own has the key password.
+  ## write: may also read, and make and drop tables. admin: everything. [{name: grafana, read: [app]}, {name: loader, write: [app], existingSecret: loader-clickhouse}]
+  accounts:
+    - {name: app, write: [app]}
+
+tls:                             # between the servers it is always on
+  enabled: false                 # programs connect encrypted: HTTPS on 8443, native protocol on 9440; 8123 and 9000 are closed
+  ## Secret with tls.crt, tls.key and ca.crt (cert-manager makes one, for server and client use). Empty: the chart makes its own.
+  existingSecret: ""
+  extraHosts: []                 # further names for the chart's own certificate
+
+keeper:                          # ClickHouse Keeper, which keeps copies and shards in step. Only in a cluster
+  replicas: 3                    # 3 or 5: more than half of them must run. 1 for tests
+  resources:
+    requests: {cpu: 50m, memory: 128Mi}
+    limits: {memory: 1Gi}
+
+persistence:
+  data:
+    enabled: true                # false: everything is gone after a restart (not in a cluster)
+    storageClass: ""             # block storage
+    accessMode: ReadWriteOnce
+    size: 20Gi
+  keeper:
+    storageClass: ""
+    accessMode: ReadWriteOnce
+    size: 5Gi
+
+backup:                          # of clickhouse.databases, by ClickHouse itself, into the bucket of objectStorage
+  enabled: false                 # by a schedule, while the servers run. Also makes the CronJob for restoring, which never runs by itself
+  schedule: "15 2 * * *"
+  keep: 14                       # older ones are deleted. Each is complete
+  restore: latest                # what the restore Job takes: latest, or the name of a backup such as 2027-01-31T021500Z
+
+objectStorage:                   # a bucket (S3)
+  enabled: false
+  endpoint: ""                   # empty: Amazon
+  region: us-east-1
+  bucket: ""
+  prefix: ""                     # folder; empty: <namespace>/<name>
+  existingSecret: ""
+  accessKeyKey: AWS_ACCESS_KEY_ID          # the names of the keys inside the Secret
+  secretKeyKey: AWS_SECRET_ACCESS_KEY
+
+## Certificate authorities of your own for the bucket, besides the public ones.
+trustedCA:
+  existingConfigMap: ""          # keys that end in .crt or .pem
+
+exposure:                        # a public address for HTTP: programs, Grafana, and ClickHouse's own page /play
+  type: none                     # auto: route on OpenShift, ingress elsewhere
+  host: ""
+  annotations: {}
+  tls:
+    enabled: true
+    destinationCA: ""            # with tls.existingSecret on OpenShift: the authority of that certificate (PEM), for the router
+  ingress:
+    className: ""
+    tlsSecretName: ""
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+## restricted-v2 compatible; leave the IDs empty on OpenShift. Plain Kubernetes: fsGroup: 1001.
+podSecurityContext: {}
+containerSecurityContext:
+  readOnlyRootFilesystem: true
+
+networkPolicy:
+  enabled: true
+  ## Who may connect. Empty: every pod of the same namespace. Entries as in a NetworkPolicy, for example
+  ## [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: grafana}}}]
+  from: []
+
+monitoring:
+  serviceMonitor:
+    enabled: false               # needs the Prometheus Operator
+    interval: 30s
+  rules:
+    enabled: false               # alerts: down, a server missing, copies behind or read-only, writes slowed or refused, memory, full volume, backup failed
+  dashboards:
+    enabled: false               # a Grafana dashboard in a ConfigMap, found by its label
+    labels: {grafana_dashboard: "1"}
+
+tools:                           # Python: starts, makes databases, backs up, restores and checks
+  image:
+    registry: registry.access.redhat.com
+    repository: hi/python
+    tag: "3.13"
+    digest: ""
+    pullPolicy: IfNotPresent
+
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

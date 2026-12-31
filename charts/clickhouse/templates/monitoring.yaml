@@ -1,0 +1,111 @@
+{{- $full := include "common.names.fullname" . -}}{{- $m := .Values.monitoring -}}{{- $ns := .Release.Namespace -}}{{- $name := include "ch.name" . -}}
+{{- $cluster := eq (include "ch.cluster" .) "true" -}}{{- $keeper := include "ch.keeperName" . -}}
+{{- $shards := int .Values.shards -}}{{- $copies := int (include "ch.replicas" .) -}}{{- $servers := mul $shards $copies | int -}}
+{{- $lab := include "common.labels.standard" (dict "context" $ "component" "server") -}}
+{{- if $m.serviceMonitor.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ $full }}
+  labels: {{- $lab | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "common.labels.selector" (dict "context" $) | nindent 6 }}
+      clickhouse-service: numbers
+  endpoints:
+    - {port: metrics, path: /metrics, interval: {{ $m.serviceMonitor.interval }}}
+{{- end }}
+{{- if $m.rules.enabled }}
+{{- $s := printf "namespace=%q,service=%q" $ns (include "ch.headless" .) }}
+{{- $sts := printf "kube_statefulset_status_replicas_ready{namespace=%q,statefulset=~\"%s-s[0-9]+\"}" $ns $name }}
+{{- $total := ternary (add $servers (int .Values.keeper.replicas)) $servers $cluster | int }}
+{{- $up := printf "up{namespace=%q,service=~%q}" $ns (ternary (printf "%s|%s" (include "ch.headless" .) $keeper) (include "ch.headless" .) $cluster) }}
+{{- $cron := $full | trunc 43 | trimSuffix "-" }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ $full }}
+  labels: {{- $lab | nindent 4 }}
+spec:
+  groups:
+    - name: {{ $full }}
+      rules:
+        - alert: ClickHouseDown
+          expr: {{ printf "%s < 1" $sts | quote }}
+          for: 3m
+          labels: {severity: critical}
+          annotations: {summary: "ClickHouse {{ $full }}: no server of {{ "{{ $labels.statefulset }}" }} runs{{ if gt $shards 1 }}, so a part of the rows cannot be read{{ end }}"}
+        {{- if .Values.ha.enabled }}
+        - alert: ClickHouseServerMissing
+          expr: {{ printf "%s < %d" $sts $copies | quote }}
+          for: 10m
+          labels: {severity: warning}
+          annotations: {summary: "ClickHouse {{ $full }}: fewer than {{ $copies }} servers of {{ "{{ $labels.statefulset }}" }} run"}
+        {{- end }}
+        {{- if $cluster }}
+        - alert: ClickHouseKeeperMissing
+          expr: {{ printf "kube_statefulset_status_replicas_ready{namespace=%q,statefulset=%q} < %d" $ns $keeper (int .Values.keeper.replicas) | quote }}
+          for: 10m
+          labels: {severity: warning}
+          annotations: {summary: "ClickHouse {{ $full }}: a server of ClickHouse Keeper is missing. Without more than half of them, nothing can be written"}
+        - alert: ClickHouseReadOnly
+          expr: {{ printf "max by (pod) (ClickHouseMetrics_ReadonlyReplica{%s}) > 0" $s | quote }}
+          for: 5m
+          labels: {severity: critical}
+          annotations: {summary: "ClickHouse {{ $full }}: {{ "{{ $labels.pod }}" }} has tables that can only be read, because ClickHouse Keeper does not answer or does not know them"}
+        - alert: ClickHouseCopiesBehind
+          expr: {{ printf "max by (pod) (ClickHouseAsyncMetrics_ReplicasMaxAbsoluteDelay{%s}) > 300" $s | quote }}
+          for: 10m
+          labels: {severity: warning}
+          annotations: {summary: "ClickHouse {{ $full }}: {{ "{{ $labels.pod }}" }} is more than 5 minutes behind the other copies"}
+        {{- end }}
+        - alert: ClickHouseNumbersMissing
+          expr: {{ printf "count(%s == 1) < %d or absent(%s)" $up $total $up | quote }}
+          for: 10m
+          labels: {severity: warning}
+          annotations: {summary: "ClickHouse {{ $full }}: the numbers of a server cannot be read, so the other alerts are partly blind"}
+        - alert: ClickHouseWritesSlowed
+          expr: {{ printf "sum by (pod) (increase(ClickHouseProfileEvents_DelayedInserts{%s}[10m]) + increase(ClickHouseProfileEvents_RejectedInserts{%s}[10m])) > 0" $s $s | quote }}
+          for: 5m
+          labels: {severity: warning}
+          annotations: {summary: "ClickHouse {{ $full }}: {{ "{{ $labels.pod }}" }} slows down or refuses writes, because they come in too many small pieces. Write more rows at once, or use async_insert"}
+        - alert: ClickHouseQueriesFail
+          expr: {{ printf "sum(increase(ClickHouseProfileEvents_FailedQuery{%s}[15m])) > 20 and sum(increase(ClickHouseProfileEvents_FailedQuery{%s}[15m])) > 0.1 * sum(increase(ClickHouseProfileEvents_Query{%s}[15m]))" $s $s $s | quote }}
+          for: 5m
+          labels: {severity: warning}
+          annotations: {summary: "ClickHouse {{ $full }}: more than 10% of the queries fail. The table system.query_log says which and why"}
+        - alert: ClickHouseMemoryAlmostFull
+          expr: {{ printf "max by (pod) (ClickHouseMetrics_MemoryTracking{%s}) / on (pod) max by (pod) (kube_pod_container_resource_limits{namespace=%q,container=\"clickhouse\",resource=\"memory\"}) > 0.8" $s $ns | quote }}
+          for: 10m
+          labels: {severity: warning}
+          annotations: {summary: "ClickHouse {{ $full }}: {{ "{{ $labels.pod }}" }} uses more than 80% of its memory. At 90%, queries are refused"}
+        {{- if .Values.persistence.data.enabled }}
+        - alert: ClickHouseVolumeAlmostFull
+          expr: {{ printf "kubelet_volume_stats_available_bytes{namespace=%q,persistentvolumeclaim=~\"data-%s-(s[0-9]+|keeper)-[0-9]+\"} / kubelet_volume_stats_capacity_bytes < 0.15" $ns $name | quote }}
+          for: 10m
+          labels: {severity: critical}
+          annotations: {summary: "ClickHouse {{ $full }}: less than 15% of the volume {{ "{{ $labels.persistentvolumeclaim }}" }} is free. ClickHouse needs room to join its files"}
+        {{- end }}
+        {{- if .Values.backup.enabled }}
+        # Compares two times, so that it ends by itself after the next good backup. A long one that still runs is no failure.
+        - alert: ClickHouseBackupFailed
+          expr: {{ printf "(kube_cronjob_status_last_schedule_time{namespace=%q,cronjob=\"%s-backup\"} > (kube_cronjob_status_last_successful_time{namespace=%q,cronjob=\"%s-backup\"} or kube_cronjob_status_last_schedule_time{namespace=%q,cronjob=\"%s-backup\"} * 0)) and on (namespace) max by (namespace) (kube_job_status_failed{namespace=%q,job_name=~\"%s-backup-[0-9]+\"}) > 0" $ns $cron $ns $cron $ns $cron $ns $cron | quote }}
+          for: 10m
+          labels: {severity: warning}
+          annotations: {summary: "ClickHouse {{ $full }}: the last backup did not succeed. See the log of its Job"}
+        {{- end }}
+{{- end }}
+{{- if $m.dashboards.enabled }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-dashboard
+  labels:
+    {{- $lab | nindent 4 }}
+    {{- toYaml $m.dashboards.labels | nindent 4 }}
+data:
+  {{ $full }}.json: {{ .Files.Get "files/dashboard.json" | toJson }}
+{{- end }}

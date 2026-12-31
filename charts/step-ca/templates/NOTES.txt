@@ -1,0 +1,32 @@
+{{- $full := include "common.names.fullname" . -}}{{- $name := include "ca.name" . -}}{{- $ns := .Release.Namespace -}}{{- $v := .Values -}}
+step-ca {{ .Chart.AppVersion }} is being installed in namespace {{ $ns }}, with {{ include "ca.replicas" . }} server(s).
+
+Address:   https://{{ include "ca.host" . }}:9000{{ if ne (include "common.exposure.type" .) "none" }}  and  https://{{ $v.exposure.host }}{{ end }}
+Trust:     your clients need the root certificate: ConfigMap {{ $name }}-root, key ca.crt
+{{- if $v.provisioners.acme.enabled }}
+ACME:      https://{{ include "ca.host" . }}:9000/acme/{{ $v.provisioners.acme.name }}/directory
+{{- end }}
+{{- if $v.provisioners.admin.enabled }}
+Password:  sign-in "{{ $v.provisioners.admin.name }}", Secret {{ $name }}-provisioner
+{{- end }}
+Check:     helm test {{ .Release.Name }} -n {{ $ns }}
+{{- if $v.demo.enabled }}
+Demo:      kubectl -n {{ $ns }} port-forward svc/{{ $full }}-demo 8443   then https://localhost:8443
+{{- end }}
+{{- if not $v.ca.existingSecret }}
+
+SAVE THE KEYS NOW. Nobody can make them again, and "helm uninstall" leaves them in place:
+  kubectl -n {{ $ns }} get secret {{ $name }}-ca {{ if not $v.ca.root.existingSecret }}{{ $name }}-root-key {{ end }}{{ if $v.provisioners.admin.enabled }}{{ $name }}-provisioner {{ end }}-o yaml > step-ca-keys.yaml
+{{- if not $v.ca.root.existingSecret }}
+Nothing in the cluster needs the root key. When your copy is safe, take it away:
+  kubectl -n {{ $ns }} delete secret {{ $name }}-root-key
+{{- end }}
+{{- end }}
+{{- if and (eq $v.database.mode "embedded") (not $v.persistence.data.enabled) }}
+
+WARNING: persistence.data.enabled=false. After a restart, revoked certificates can be renewed again and ACME clients must register again.
+{{- end }}
+{{- if and $v.networkPolicy.enabled (not $v.networkPolicy.from) }}
+
+Only pods of this namespace may connect{{ if ne (include "common.exposure.type" .) "none" }}, and everybody through the public address{{ end }}. For cert-manager, set networkPolicy.from (see the README).
+{{- end }}

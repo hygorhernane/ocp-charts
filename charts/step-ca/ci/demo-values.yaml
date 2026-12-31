@@ -1,0 +1,2 @@
+# Tested profile: the authority and a web page that gets and renews its certificate.
+demo: {enabled: true}

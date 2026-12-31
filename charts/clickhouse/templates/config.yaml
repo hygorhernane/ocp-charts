@@ -1,0 +1,110 @@
+{{- include "ch.validate" . -}}
+{{- $full := include "common.names.fullname" . -}}{{- $lab := include "common.labels.standard" (dict "context" $) -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}
+  labels: {{- $lab | nindent 4 }}
+data:
+  10-chart.yaml: |
+    {{- include "ch.config" . | nindent 4 }}
+  wanted.json: {{ include "ch.wanted" . | quote }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-scripts
+  labels: {{- $lab | nindent 4 }}
+data:
+  {{- (.Files.Glob "files/scripts/*").AsConfig | nindent 2 }}
+{{- if eq (include "ch.cluster" .) "true" }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "ch.keeperName" . }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "keeper") | nindent 4 }}
+data:
+  {{- range $i := until (int .Values.keeper.replicas) }}
+  {{ include "ch.keeperName" $ }}-{{ $i }}.yaml: |
+    {{- include "ch.keeperConfig" (list $ $i) | nindent 4 }}
+  {{- end }}
+---
+# What the servers say to each other. Kept like the volumes.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $full }}-cluster
+  labels: {{- $lab | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+type: Opaque
+data:
+  secret: {{ include "common.secrets.password" (dict "secret" (printf "%s-cluster" $full) "key" "secret" "length" 48 "context" $) }}
+{{- end }}
+{{- if not .Values.auth.existingSecret }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $full }}
+  labels: {{- $lab | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+type: Opaque
+data:
+  admin-password: {{ include "common.secrets.password" (dict "secret" $full "key" "admin-password" "length" 32 "context" $) }}
+{{- end }}
+{{- range .Values.auth.accounts }}
+{{- if not .existingSecret }}
+{{- $name := include "ch.account" (list $ .) }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $name }}
+  labels: {{- $lab | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+type: Opaque
+data:
+  username: {{ .name | b64enc }}
+  password: {{ include "common.secrets.password" (dict "secret" $name "key" "password" "length" 32 "context" $) }}
+{{- end }}
+{{- end }}
+{{- if and (eq (include "ch.needsTls" .) "true") (not .Values.tls.existingSecret) }}
+{{- include "ch.tls" . }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $full }}-tls
+  labels: {{- $lab | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+    clickhouse/hosts: {{ .Values.tls.made.Sum | quote }}
+type: kubernetes.io/tls
+data:
+  ca.crt: {{ .Values.tls.made.Ca }}
+  tls.crt: {{ .Values.tls.made.Crt }}
+  tls.key: {{ .Values.tls.made.Key }}
+---
+# The authority that signed it. No pod gets its key.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $full }}-ca
+  labels: {{- $lab | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+type: kubernetes.io/tls
+data:
+  {{- if hasKey .Values.tls "newCa" }}
+  tls.crt: {{ .Values.tls.newCa.Crt }}
+  tls.key: {{ .Values.tls.newCa.Key }}
+  {{- else }}
+  {{- $old := lookup "v1" "Secret" .Release.Namespace (printf "%s-ca" $full) }}
+  tls.crt: {{ index $old.data "tls.crt" }}
+  tls.key: {{ index $old.data "tls.key" }}
+  {{- end }}
+{{- end }}

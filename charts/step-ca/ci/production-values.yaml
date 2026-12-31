@@ -1,0 +1,14 @@
+# Tested profile: your own root key, a public address, cert-manager, only certain names, backups on a volume and in a bucket, monitoring.
+ca: {name: Example, root: {existingSecret: example-root}}
+certificates: {defaultDuration: 72h, maxDuration: 168h, allowedNames: ["*.apps.example.com", "*.shop.svc"]}
+exposure: {type: auto, host: ca.apps.example.com, annotations: {nginx.ingress.kubernetes.io/ssl-passthrough: "true"}}
+networkPolicy:
+  from:
+    - podSelector: {}
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: cert-manager}}
+backup: {enabled: true}
+objectStorage: {enabled: true, endpoint: https://s3.example.com, bucket: step-ca, existingSecret: step-ca-s3}
+monitoring:
+  serviceMonitor: {enabled: true}
+  rules: {enabled: true}
+  dashboards: {enabled: true}

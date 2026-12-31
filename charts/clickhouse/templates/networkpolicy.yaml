@@ -1,0 +1,63 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- $server := include "common.labels.selector" (dict "context" $ "component" "server") }}{{- $keeper := include "common.labels.selector" (dict "context" $ "component" "keeper") }}
+{{- $ocp := eq (include "common.capabilities.isOpenShift" .) "true" }}{{- $exposed := ne (include "common.exposure.type" .) "none" }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "common.names.fullname" . }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "server") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- $server | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    # Numbers, not port names: with a name, OpenShift 5.0's network let other ports of the pod through.
+    - from:
+        {{- if .Values.networkPolicy.from }}
+        {{- toYaml .Values.networkPolicy.from | nindent 8 }}
+        - podSelector:
+            matchLabels: {{- include "common.labels.selector" (dict "context" $) | nindent 14 }}
+        {{- else }}
+        - podSelector: {}
+        {{- end }}
+      ports: [{port: {{ include "ch.http" . }}, protocol: TCP}, {port: {{ include "ch.native" . }}, protocol: TCP}]
+    {{- if $exposed }}
+    - {{ if $ocp }}from: [{namespaceSelector: {matchLabels: {policy-group.network.openshift.io/ingress: ""}}}]      # the router
+      {{ end }}ports: [{port: {{ include "ch.http" . }}, protocol: TCP}]{{ if not $ocp }}      # nobody knows the name of the ingress controller's namespace: open, with passwords{{ end }}
+    {{- end }}
+    {{- if eq (include "ch.cluster" .) "true" }}
+    - from:
+        - podSelector:
+            matchLabels: {{- $server | nindent 14 }}
+      ports: [{port: 9440, protocol: TCP}, {port: 9010, protocol: TCP}]      # between the servers
+    {{- end }}
+    {{- if .Values.monitoring.serviceMonitor.enabled }}
+    - {{ if $ocp }}from: [{namespaceSelector: {matchLabels: {network.openshift.io/policy-group: monitoring}}}]
+      {{ end }}ports: [{port: 9363, protocol: TCP}]      # for Prometheus: numbers, no contents
+    {{- end }}
+{{- if eq (include "ch.cluster" .) "true" }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "ch.keeperName" . }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "keeper") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- $keeper | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {{- $server | nindent 14 }}
+      ports: [{port: 9281, protocol: TCP}]
+    - from:
+        - podSelector:
+            matchLabels: {{- $keeper | nindent 14 }}
+      ports: [{port: 9234, protocol: TCP}]
+    {{- if .Values.monitoring.serviceMonitor.enabled }}
+    - {{ if $ocp }}from: [{namespaceSelector: {matchLabels: {network.openshift.io/policy-group: monitoring}}}]
+      {{ end }}ports: [{port: 9363, protocol: TCP}]
+    {{- end }}
+{{- end }}
+{{- end }}

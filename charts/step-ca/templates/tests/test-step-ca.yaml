@@ -1,0 +1,50 @@
+{{- $full := include "common.names.fullname" . -}}
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ $full }}-test
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "test") | nindent 4 }}
+  annotations:
+    helm.sh/hook: test
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  restartPolicy: Never
+  {{- include "ca.pod" . | nindent 2 }}
+  {{- if .Values.provisioners.admin.enabled }}
+  {{- $name := "test.example.internal" }}
+  {{- with .Values.certificates.allowedNames }}{{ $name = first . | replace "*" "helm-test" }}{{ end }}
+  initContainers:
+    - name: certificate
+      command: {{ include "ca.issue" (dict "context" $ "name" $name "to" "/work/test" "extra" (list "--not-after" "5m")) }}
+      {{- include "ca.step" . | nindent 6 }}
+      env: [{name: STEPPATH, value: /work}, {name: HOME, value: /work}]
+      volumeMounts:
+        - {name: work, mountPath: /work}
+        - {name: root, mountPath: /root-ca, readOnly: true}
+        - {name: provisioner, mountPath: /provisioner, readOnly: true}
+    - name: verify
+      command: [step, certificate, verify, /work/test.crt, --roots, /root-ca/ca.crt, --host, {{ $name | quote }}]
+      {{- include "ca.step" . | nindent 6 }}
+      volumeMounts:
+        - {name: work, mountPath: /work}
+        - {name: root, mountPath: /root-ca, readOnly: true}
+  {{- end }}
+  containers:
+    - name: test
+      command: [python3, /scripts/test.py]
+      {{- include "ca.python" . | nindent 6 }}
+      env:
+        - {name: PYTHONUNBUFFERED, value: "1"}
+        - {name: URL, value: "https://{{ include "ca.host" . }}:9000"}
+        - {name: ACME, value: {{ ternary .Values.provisioners.acme.name "" .Values.provisioners.acme.enabled | quote }}}
+      volumeMounts:
+        - {name: work, mountPath: /work}
+        - {name: root, mountPath: /root-ca, readOnly: true}
+        - {name: scripts, mountPath: /scripts, readOnly: true}
+  volumes:
+    - {name: work, emptyDir: {medium: Memory, sizeLimit: 8Mi}}
+    - {name: root, configMap: {name: {{ include "ca.name" . }}-root}}
+    {{- if .Values.provisioners.admin.enabled }}
+    - {name: provisioner, secret: {secretName: {{ include "ca.name" . }}-provisioner, items: [{key: password, path: password}]}}
+    {{- end }}
+    - {name: scripts, configMap: {name: {{ $full }}-scripts}}

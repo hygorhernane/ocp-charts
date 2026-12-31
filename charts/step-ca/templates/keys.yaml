@@ -1,0 +1,118 @@
+{{- $name := include "ca.name" . -}}{{- $v := .Values -}}
+{{- $labels := include "common.labels.standard" (dict "context" $ "component" "keys") }}
+{{- $selector := include "common.labels.selector" (dict "context" $) }}
+# The Job may make Secrets, and read only the three of this installation. Nothing else runs with this account.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}-keys
+  labels: {{- $labels | nindent 4 }}
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}-keys
+  labels: {{- $labels | nindent 4 }}
+rules:
+  - {apiGroups: [""], resources: [secrets, configmaps], verbs: [create]}
+  - {apiGroups: [""], resources: [secrets], resourceNames: [{{ $name }}-ca, {{ $name }}-root-key, {{ $name }}-provisioner], verbs: [get]}
+  - {apiGroups: [""], resources: [configmaps], resourceNames: [{{ $name }}-root], verbs: [get, update]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}-keys
+  labels: {{- $labels | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $name }}-keys}
+subjects: [{kind: ServiceAccount, name: {{ $name }}-keys, namespace: {{ .Release.Namespace }}}]
+---
+{{- $kty := ternary (list "--kty" "RSA" "--size" "3072") (list "--kty" "EC" "--crv" "P-256") (eq $v.ca.keyType "RSA") }}
+{{- $create := list "step" "certificate" "create" }}
+{{- $rootArgs := concat $create (list (printf "%s Root CA" (include "ca.title" .)) "/work/new-root/root_ca.crt" "/work/new-root/root_ca_key" "--profile" "root-ca" "--not-after" $v.ca.validity.root "--password-file" "/work/root-password") $kty }}
+{{- $subArgs := concat $create (list (printf "%s Intermediate CA" (include "ca.title" .)) "/work/intermediate_ca.crt" "/work/intermediate_ca_key" "--profile" "intermediate-ca" "--ca" "/work/root/root_ca.crt" "--ca-key" "/work/root/root_ca_key" "--ca-password-file" "/work/root/password" "--not-after" $v.ca.validity.intermediate "--password-file" "/work/password") $kty }}
+{{- $adminArgs := list "step" "crypto" "jwk" "create" "/work/admin_pub.json" "/work/admin_key.json" "--kty" "EC" "--crv" "P-256" "--use" "sig" "--alg" "ES256" "--password-file" "/work/admin-password" }}
+{{- $container := printf "%s%s" (include "ca.step" .) (include "ca.python" .) }}
+{{- $hash := printf "%s%s%s%s%s%s" (toJson (list $rootArgs $subArgs $adminArgs $v.ca $v.provisioners.admin.enabled)) $container $labels (.Files.Get "files/scripts/keys.py") $name (include "ca.pod" .) | sha256sum | trunc 8 }}
+# Makes the keys in memory, puts them into Secrets, and leaves existing ones alone. The name has a hash: a Job cannot be changed, only replaced.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $name }}-keys-{{ $hash }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  backoffLimit: 6
+  template:
+    metadata:
+      labels: {{- $labels | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      serviceAccountName: {{ $name }}-keys
+      automountServiceAccountToken: false      # only the containers with Python get it
+      enableServiceLinks: false
+      {{- include "common.images.pullSecrets" . | nindent 6 }}
+      {{- include "common.security.pod" . | nindent 6 }}
+      initContainers:
+        - name: passwords
+          command: [python3, /scripts/keys.py, passwords]
+          {{- include "ca.python" . | nindent 10 }}
+          env: {{- include "ca.keys.env" . | nindent 12 }}
+          volumeMounts: {{- include "ca.keys.mounts" . | nindent 12 }}
+        {{- if not $v.ca.root.existingSecret }}
+        - name: new-root
+          command: {{ $rootArgs | toJson }}
+          {{- include "ca.step" . | nindent 10 }}
+          volumeMounts: [{name: work, mountPath: /work}]
+        {{- end }}
+        - name: root
+          command: [python3, /scripts/keys.py, root]
+          {{- include "ca.python" . | nindent 10 }}
+          env: {{- include "ca.keys.env" . | nindent 12 }}
+          volumeMounts: {{- include "ca.keys.mounts" . | nindent 12 }}
+        - name: intermediate
+          command: {{ $subArgs | toJson }}
+          {{- include "ca.step" . | nindent 10 }}
+          volumeMounts: [{name: work, mountPath: /work}]
+        - name: admin
+          command: {{ $adminArgs | toJson }}
+          {{- include "ca.step" . | nindent 10 }}
+          volumeMounts: [{name: work, mountPath: /work}]
+      containers:
+        - name: store
+          command: [python3, /scripts/keys.py, store]
+          {{- include "ca.python" . | nindent 10 }}
+          env: {{- include "ca.keys.env" . | nindent 12 }}
+          volumeMounts: {{- include "ca.keys.mounts" . | nindent 12 }}
+      volumes:
+        - {name: work, emptyDir: {medium: Memory, sizeLimit: 8Mi}}
+        - {name: scripts, configMap: {name: {{ include "common.names.fullname" . }}-scripts}}
+        - name: token
+          projected:
+            sources:
+              - serviceAccountToken: {path: token, expirationSeconds: 3600}
+              - configMap: {name: kube-root-ca.crt, items: [{key: ca.crt, path: ca.crt}]}
+              - downwardAPI: {items: [{path: namespace, fieldRef: {fieldPath: metadata.namespace}}]}
+        {{- with $v.ca.root.existingSecret }}
+        - {name: own-root, secret: {secretName: {{ . }}}}
+        {{- end }}
+        {{- with $v.ca.existingSecret }}
+        - {name: own-ca, secret: {secretName: {{ . }}, items: [{key: root_ca.crt, path: root_ca.crt}]}}
+        {{- end }}
+{{- define "ca.keys.env" -}}
+- {name: PYTHONUNBUFFERED, value: "1"}
+- {name: NAME, value: {{ include "ca.name" . }}}
+- {name: OWN_CA, value: {{ .Values.ca.existingSecret | quote }}}
+- {name: ADMIN, value: {{ ternary "1" "" .Values.provisioners.admin.enabled | quote }}}
+- {name: LABELS, value: {{ dict "app.kubernetes.io/name" (include "common.names.name" .) "app.kubernetes.io/instance" .Release.Name "app.kubernetes.io/component" "keys" | toJson | quote }}}
+{{- end -}}
+{{- define "ca.keys.mounts" -}}
+- {name: work, mountPath: /work}
+- {name: scripts, mountPath: /scripts, readOnly: true}
+- {name: token, mountPath: /var/run/secrets/kubernetes.io/serviceaccount, readOnly: true}
+{{- if .Values.ca.root.existingSecret }}
+- {name: own-root, mountPath: /own-root, readOnly: true}
+{{- end }}
+{{- if .Values.ca.existingSecret }}
+- {name: own-ca, mountPath: /own-ca, readOnly: true}
+{{- end }}
+{{- end -}}

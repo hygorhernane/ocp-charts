@@ -1,0 +1,153 @@
+## Option names follow CONVENTIONS.md at the repository root.
+
+global:
+  imageRegistry: ""
+  imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+commonLabels: {}
+
+image:
+  registry: quay.io
+  repository: hygorhernane/step-ca
+  tag: "0.31.0-1"
+  digest: ""                     # pin in production; wins over tag
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+## small, medium or large: memory and processors; explicit resources win.
+size: small
+resources: {}
+
+demo:
+  enabled: false                 # a small web page that gets its certificate here and renews it by itself; as secure as without it
+
+ha:
+  enabled: false                 # several servers at once; needs database.mode=external
+  replicas: 2
+
+## The keys are made once, by a Job, and never again. Keep a copy of them: see "Save the keys" in the README.
+ca:
+  name: ""                       # stands in the certificates: "<name> Root CA". Empty: the name of the installation
+  keyType: EC                    # EC (P-256) or RSA (3072), for devices that know nothing else
+  validity:                      # in hours
+    root: 175200h                # 20 years
+    intermediate: 87600h         # 10 years. The key that signs every day
+  ## Your own root key: the Job signs a new intermediate key with it. Secret with root_ca.crt, root_ca_key and, if the key has one, password.
+  ## Only needed during the first installation.
+  root:
+    existingSecret: ""
+  ## Or both ready made. Secret with root_ca.crt, intermediate_ca.crt, intermediate_ca_key and, if the key has one, password.
+  existingSecret: ""
+
+certificates:                    # what the authority gives out
+  defaultDuration: 24h           # short, because everything renews itself. Longer: more time to repair this authority when it is down
+  maxDuration: 24h
+  ## Only these names, for example ["*.apps.example.com", "*.my-project.svc"]. A star stands for one part. Empty: any name.
+  allowedNames: []
+  allowWildcards: false          # with allowedNames: may one certificate be for all names under one, such as *.apps.example.com?
+
+provisioners:                    # ways to ask for a certificate
+  acme:                          # the way of Let's Encrypt: who controls the name gets the certificate. For cert-manager, Caddy, certbot...
+    enabled: true
+    name: acme
+    challenges: [http-01, dns-01, tls-alpn-01]
+  admin:                         # with a password, for the step program. It is in the Secret <release>-step-ca-provisioner
+    enabled: true
+    name: admin
+  extra: []                      # more, as step-ca describes them: OIDC (sign-in of people), X5C, K8sSA...
+
+stepca:
+  config: {}                     # any other setting of ca.json, for example {tls: {minVersion: 1.3}}
+  extraArgs: []                  # for example ["--resolver=10.0.0.53:53"]
+
+database:                        # which certificates were given out and revoked, and the ACME accounts
+  mode: embedded                 # embedded (a file on the server's own volume) | external (PostgreSQL)
+  name: stepca
+  user: stepca
+  external:
+    host: ""
+    port: 5432
+    sslMode: require             # disable | require | verify-ca | verify-full
+    existingSecret: ""           # key db-password
+
+persistence:
+  data:                          # the embedded database
+    enabled: true                # false: revocations and ACME accounts are gone after a restart. The keys are not on this volume
+    storageClass: ""
+    accessMode: ReadWriteOnce
+    size: 1Gi
+  backup:                        # only with backup.enabled
+    enabled: true                # false: backups are only in the bucket of objectStorage
+    storageClass: ""
+    accessMode: ReadWriteOnce
+    size: 1Gi
+
+backup:                          # of the embedded database, not of the keys
+  enabled: false                 # by a schedule, while the server runs. Also makes the CronJob for restoring, which never runs by itself
+  schedule: "20 * * * *"
+  keep: 48                       # older ones are deleted
+  restore: latest                # what the restore Job takes: latest, or the name of a backup such as 2027-01-31T022000Z
+
+objectStorage:                   # a copy of every backup in a bucket (S3)
+  enabled: false
+  endpoint: ""                   # empty: Amazon
+  region: us-east-1
+  bucket: ""
+  prefix: ""                     # folder; empty: <namespace>/<name>
+  existingSecret: ""
+  accessKeyKey: AWS_ACCESS_KEY_ID          # the names of the keys inside the Secret
+  secretKeyKey: AWS_SECRET_ACCESS_KEY
+
+## Certificate authorities of your own for the bucket and PostgreSQL, besides the public ones.
+trustedCA:
+  existingConfigMap: ""          # keys that end in .crt or .pem
+
+exposure:                        # an address outside the cluster. The encryption ends at step-ca itself, never at the router
+  type: none                     # auto: route on OpenShift, ingress elsewhere
+  host: ""
+  extraHosts: []                 # further names under which clients reach this authority, for its own certificate
+  annotations: {}                # an Ingress needs the one of your controller for TLS passthrough
+  ingress:
+    className: ""
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+## restricted-v2 compatible; leave the IDs empty on OpenShift. Plain Kubernetes: fsGroup: 1001.
+podSecurityContext: {}
+containerSecurityContext:
+  readOnlyRootFilesystem: true
+
+networkPolicy:
+  enabled: true
+  ## Who may connect. Empty: every pod of the same namespace. Entries as in a NetworkPolicy. For cert-manager:
+  ## [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: cert-manager}}}]
+  from: []
+
+monitoring:
+  serviceMonitor:
+    enabled: false               # needs the Prometheus Operator
+    interval: 30s
+  rules:
+    enabled: false               # alerts: down, numbers missing, requests fail, own certificates end, full volume, backup failed
+    certificateDays: 90          # warn when the root or the intermediate certificate lasts fewer days
+  dashboards:
+    enabled: false               # a Grafana dashboard in a ConfigMap, found by its label
+    labels: {grafana_dashboard: "1"}
+
+tools:                           # Python: puts keys into Secrets, starts, backs up and checks
+  image:
+    registry: registry.access.redhat.com
+    repository: hi/python
+    tag: "3.13"
+    digest: ""
+    pullPolicy: IfNotPresent
+
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

@@ -1,0 +1,4 @@
+# Tested profile: the rows spread over two shards.
+demo: {enabled: true}
+shards: 2
+ha: {enabled: true}
