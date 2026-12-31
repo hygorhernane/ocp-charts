@@ -25,7 +25,7 @@ metadata:
 data:
   {{- range $i, $s := .Values.nats.streams }}
   {{- $o := merge (dict) (default dict $s.options) (dict "replicas" (include "nats.replicas" $)) }}
-  {{ printf "%03d" $i }}: |
+  {{ printf "%03d" $i | quote }}: |
     {{ $s.user }}
     {{ $s.name }}
     {{- range $s.subjects }}
