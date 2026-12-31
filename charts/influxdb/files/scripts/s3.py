@@ -17,6 +17,7 @@ class S3:
         self.url = urllib.parse.urlsplit(e["S3_ENDPOINT"] or f"https://s3.{self.region}.amazonaws.com")
         self.id, self.key = e["S3_ID"].strip(), e["S3_KEY"].strip()
         self.tls = ssl.create_default_context()
+        self.tls.verify_flags &= ~ssl.VERIFY_X509_STRICT      # certificates made by hand often lack an extension that Python insists on
         for d, _, files in os.walk("/company-ca"):
             for f in files:
                 if f.endswith((".crt", ".pem")):

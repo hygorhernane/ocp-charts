@@ -12,6 +12,7 @@ ROOT, KEEP, STAY = "/backup", int(os.environ["KEEP"]), os.environ["VOLUME"] == "
 PODS = os.environ["PODS"].split()
 NAME = re.compile(r"^\d{4}-\d\d-\d\dT\d{6}Z$")
 TLS = ssl.create_default_context(cafile="/tls/ca.crt")
+TLS.verify_flags &= ~ssl.VERIFY_X509_STRICT      # certificates made by hand often lack an extension that Python insists on
 TLS.load_cert_chain("/tls/tls.crt", "/tls/tls.key")
 with open("/secrets/super-password", encoding="utf-8") as f:
     AUTH = {"Authorization": "digest super:" + f.read().rstrip("\n")}

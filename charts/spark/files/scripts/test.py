@@ -31,6 +31,7 @@ def page(path, password=None):
 def connect(token):
     """Asks Spark Connect for its version, over HTTP/2 written by hand, because the image has no gRPC for Python. Answer: the bytes of the reply."""
     c = ssl.create_default_context(cafile="/ca/ca.crt" if os.path.exists("/ca/ca.crt") else None)
+    c.verify_flags &= ~ssl.VERIFY_X509_STRICT      # certificates made by hand often lack an extension that Python insists on
     c.set_alpn_protocols(["h2"])
     s = c.wrap_socket(socket.create_connection((gateway, 15002), timeout=30), server_hostname=os.environ.get("TLS_NAME") or gateway)
     frame = lambda kind, flags, stream, body: struct.pack(">I", len(body))[1:] + bytes([kind, flags]) + struct.pack(">I", stream) + body

@@ -12,6 +12,8 @@ ORG = os.environ["ORG"]
 BUCKET = os.environ["BUCKET"]
 ADMIN = os.environ["ADMIN"]
 TLS = ssl.create_default_context(cafile="/ca/ca.crt") if SERVER.startswith("https") else None
+if TLS:
+    TLS.verify_flags &= ~ssl.VERIFY_X509_STRICT      # certificates made by hand often lack an extension that Python insists on
 
 
 def secret(name, folder="/secrets"):

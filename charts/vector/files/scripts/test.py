@@ -32,6 +32,7 @@ def secret(name):
 
 def tls(certificate=True):
     c = ssl.create_default_context(cafile="/tls/ca.crt" if os.path.exists("/tls/ca.crt") else None)
+    c.verify_flags &= ~ssl.VERIFY_X509_STRICT      # certificates made by hand often lack an extension that Python insists on
     if VERIFY and certificate:
         c.load_cert_chain("/tls/tls.crt", "/tls/tls.key")
     return c

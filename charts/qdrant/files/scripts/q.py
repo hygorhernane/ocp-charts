@@ -12,6 +12,7 @@ import urllib.request
 SERVER = os.environ["SERVER"]
 PODS = os.environ["PODS"].split()
 TLS = ssl.create_default_context(cafile="/tls/ca.crt")
+TLS.verify_flags &= ~ssl.VERIFY_X509_STRICT      # certificates made by hand often lack an extension that Python insists on
 
 
 def secret(name):
