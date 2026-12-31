@@ -40,7 +40,7 @@ spec:
   ingress:
     - from:
         - podSelector:
-            matchLabels: {app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/name: {{ include "common.names.name" . }}, wordpress-data: "true"}
+            matchLabels: {app.kubernetes.io/instance: {{ .Release.Name | quote }}, app.kubernetes.io/name: {{ include "common.names.name" . }}, wordpress-data: "true"}
       ports: [{port: 3306, protocol: TCP}]
     {{- if $v.monitoring.exporter.enabled }}
     - ports: [{port: 9104, protocol: TCP}]

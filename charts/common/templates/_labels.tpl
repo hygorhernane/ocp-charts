@@ -15,7 +15,7 @@ app.kubernetes.io/part-of: {{ include "common.names.name" $ctx }}
 {{- define "common.labels.selector" -}}
 {{- $ctx := .context -}}
 app.kubernetes.io/name: {{ include "common.names.name" $ctx }}
-app.kubernetes.io/instance: {{ $ctx.Release.Name }}
+app.kubernetes.io/instance: {{ $ctx.Release.Name | quote }}
 {{- with .component }}
 app.kubernetes.io/component: {{ . }}
 {{- end }}

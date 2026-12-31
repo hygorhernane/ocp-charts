@@ -40,7 +40,7 @@ spec:
   ingress:
     - from:
         - podSelector:
-            matchLabels: {app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/name: {{ include "common.names.name" . }}, metabase-database: "true"}
+            matchLabels: {app.kubernetes.io/instance: {{ .Release.Name | quote }}, app.kubernetes.io/name: {{ include "common.names.name" . }}, metabase-database: "true"}
       ports: [{port: 5432, protocol: TCP}]
 {{- end }}
 {{- end }}
