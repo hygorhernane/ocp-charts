@@ -1,0 +1,102 @@
+{{- $v := .Values -}}{{- $full := include "common.names.fullname" . -}}{{- $ha := $v.ha.enabled -}}
+{{- /* The four programs that run from the same image. */ -}}
+{{- $parts := list
+  (dict "name" "lms" "web" true "own" $v.lms)
+  (dict "name" "studio" "web" true "own" $v.studio)
+  (dict "name" "lms-worker" "web" false "own" $v.worker.lms)
+  (dict "name" "studio-worker" "web" false "own" $v.worker.studio) -}}
+{{- range $p := $parts }}
+{{- $name := printf "%s-%s" $full $p.name }}{{- $n := int $p.own.replicas }}{{- if and $ha (lt $n 2) }}{{- $n = 2 }}{{- end }}
+{{- $size := include "openedx.size" (dict "context" $ "part" $p.name) | fromYamlArray }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" $p.name) | nindent 4 }}
+spec:
+  replicas: {{ $n }}
+  progressDeadlineSeconds: {{ add (int $.Values.setup.timeoutSeconds) 600 }}      # the pods wait for the setup; only then the clock should matter
+  strategy: {type: RollingUpdate, rollingUpdate: {maxUnavailable: 0, maxSurge: 1}}
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" $p.name) | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "common.labels.selector" (dict "context" $ "component" $p.name) | nindent 8 }}
+        openedx-app: "true"
+      annotations:
+        openedx/setup: {{ include "openedx.setupId" $ | quote }}
+        {{- with $v.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- include "openedx.pod" $ | nindent 6 }}
+      {{- include "openedx.affinity" $ | nindent 6 }}
+      {{- if eq $v.persistence.media.accessMode "ReadWriteMany" }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" $p.name) | nindent 14 }}
+      {{- end }}
+      terminationGracePeriodSeconds: {{ ternary 45 300 $p.web }}      # {{ ternary "requests that are being answered" "a job that is being done" $p.web }}
+      initContainers:
+        {{- include "openedx.caStep" $ | nindent 8 }}
+        - name: wait-for-setup
+          {{- include "openedx.container" $ | nindent 10 }}
+          args: [wait]
+          envFrom: {{- include "openedx.envFrom" $ | nindent 12 }}
+          env: [{name: OPENEDX_SETUP_ID, value: {{ include "openedx.setupId" $ | quote }}}]
+          resources: {requests: {cpu: 10m, memory: 48Mi}, limits: {memory: 256Mi}}
+          volumeMounts: {{- include "openedx.mounts" $ | nindent 12 }}
+      containers:
+        - name: {{ $p.name }}
+          {{- include "openedx.container" $ | nindent 10 }}
+          args: [{{ $p.name }}]
+          envFrom: {{- include "openedx.envFrom" $ | nindent 12 }}
+          env:
+            - {name: OPENEDX_WORKERS, value: {{ default (index $size 0) (int $p.own.workers) | quote }}}
+          {{- if $p.web }}
+          ports:
+            - {name: http, containerPort: 8000}
+            {{- if $v.monitoring.exporter.enabled }}
+            - {name: metrics, containerPort: 9090}
+            {{- end }}
+          {{- $get := dict "path" "/heartbeat" "port" "http" "httpHeaders" (list (dict "name" "Host" "value" "localhost")) }}
+          startupProbe: {tcpSocket: {port: http}, periodSeconds: 5, failureThreshold: 60}
+          readinessProbe: {httpGet: {{ toJson $get }}, periodSeconds: 10, timeoutSeconds: 10, failureThreshold: 3}
+          livenessProbe: {tcpSocket: {port: http}, periodSeconds: 20, timeoutSeconds: 10, failureThreshold: 6}      # not /heartbeat: a database that is away is no reason to restart
+          {{- else }}
+          {{- $alive := list "openedx" "alive" | toJson }}
+          startupProbe: {exec: {command: {{ $alive }}}, periodSeconds: 10, timeoutSeconds: 10, failureThreshold: 30}
+          livenessProbe: {exec: {command: {{ $alive }}}, periodSeconds: 60, timeoutSeconds: 20, failureThreshold: 3}
+          {{- end }}
+          resources: {{- include "openedx.resources" (dict "context" $ "part" $p.name "own" $p.own.resources) | nindent 12 }}
+          volumeMounts: {{- include "openedx.mounts" $ | nindent 12 }}
+      volumes: {{- include "openedx.volumes" (dict "context" $) | nindent 8 }}
+{{- if $p.web }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" $p.name) | nindent 4 }}
+spec:
+  ports: [{name: http, port: 8000, targetPort: 8000, protocol: TCP}]
+  selector: {{- include "common.labels.selector" (dict "context" $ "component" $p.name) | nindent 4 }}
+{{- end }}
+{{- if gt $n 1 }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $name }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" $p.name) | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" $p.name) | nindent 6 }}
+{{- end }}
+{{- end }}

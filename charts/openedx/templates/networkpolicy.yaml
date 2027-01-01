@@ -1,0 +1,74 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- $v := .Values }}{{ $full := include "common.names.fullname" . }}{{- $x := $v.monitoring.exporter.enabled }}
+{{- /* The numbers: only for Prometheus */ -}}
+{{- $prom := "- namespaceSelector: {}\n  podSelector: {matchLabels: {app.kubernetes.io/name: prometheus}}" }}
+{{- if eq (include "common.capabilities.isOpenShift" .) "true" }}{{- $prom = "- namespaceSelector: {matchLabels: {network.openshift.io/policy-group: monitoring}}" }}{{- end }}
+# Ports are numbers, not names: with a name, OpenShift 5.0's network let other ports of the pod through.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $) | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $) | nindent 6 }}
+  policyTypes: [Ingress]      # nothing may come in, except what the policies below allow
+{{- range $site, $port := dict "lms" 8000 "studio" 8000 "pages" 8080 }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $full }}-{{ $site }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" $site) | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" $site) | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - ports: [{port: {{ $port }}, protocol: TCP}]
+      {{- with $v.networkPolicy.from }}
+      from:
+        {{- toYaml . | nindent 8 }}
+        - podSelector:      # the parts of this release: the pages and the workers ask the LMS, and helm test asks all
+            matchLabels: {{- include "common.labels.selector" (dict "context" $) | nindent 14 }}
+      {{- end }}
+    {{- if and $x (ne $site "pages") }}
+    - ports: [{port: 9090, protocol: TCP}]
+      from: {{- $prom | nindent 8 }}
+    {{- end }}
+{{- end }}
+{{- /* Who may talk to the stores: name, port, port of the exporter, who. */ -}}
+{{- $stores := list }}
+{{- if eq $v.database.mode "bundled" }}{{- $stores = append $stores (list "database" 3306 9104) }}{{- end }}
+{{- if eq $v.mongodb.mode "bundled" }}{{- $stores = append $stores (list "mongodb" 27017 0) }}{{- end }}
+{{- if eq $v.cache.mode "bundled" }}{{- $stores = append $stores (list "cache" 6379 9121) }}{{- end }}
+{{- if eq $v.search.mode "bundled" }}{{- $stores = append $stores (list "search" 7700 0) }}{{- end }}
+{{- range $stores }}
+{{- $c := index . 0 }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $full }}-{{ $c }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" $c) | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" $c) | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "common.labels.selector" (dict "context" $) | nindent 14 }}
+              openedx-app: "true"
+        {{- if eq $c "search" }}
+        - podSelector:      # searches from the browser go through the pages
+            matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "pages") | nindent 14 }}
+        {{- end }}
+      ports: [{port: {{ index . 1 }}, protocol: TCP}]
+    {{- if and $x (index . 2) }}
+    - ports: [{port: {{ index . 2 }}, protocol: TCP}]
+      from: {{- $prom | nindent 8 }}
+    {{- end }}
+{{- end }}
+{{- end }}

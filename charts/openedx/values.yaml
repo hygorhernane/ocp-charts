@@ -1,0 +1,258 @@
+global:
+  imageRegistry: ""
+  imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+commonLabels: {}
+
+## One image for the learning site (LMS), Studio, the background workers and the setup job.
+image:
+  registry: quay.io
+  repository: hygorhernane/openedx
+  tag: "verawood.2-2"
+  digest: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+## A first look: a small course and an account "learner" that is enrolled in it. Not for a site you want to keep.
+demo:
+  enabled: false
+
+size: small                      # small | medium | large: processes, processor and memory of every part
+
+openedx:
+  name: ""                       # of your site, as people see it; empty: the chart's release name
+  language: en                   # en, pt-br, es-419, fr ...
+  contactEmail: ""               # required: shown to learners who need help
+  contactAddress: ""             # postal address in the footer of mass e-mails (a duty in many countries)
+  admin:                         # made by the setup job when it does not exist; never changed afterwards
+    username: admin
+    email: ""                    # empty: contactEmail
+    existingSecret: ""           # key admin-password; empty: generated and kept
+  ## May strangers make an account? Off: administrators make the accounts, or people come through your company's sign-in
+  registration: false
+  skipEmailVerification: false   # new accounts work without the link from the e-mail
+  ## The site's own secrets: keys secret-key and jwt-private-key (RSA, PEM). Empty: generated and kept. Keep a copy: without them nobody stays signed in
+  existingSecret: ""
+  maxUploadMB: 100               # one file in Studio, and a course to import
+  ## What browsers may load from other companies while they show a page. Closed: nobody else sees your visitors, and pictures, videos
+  ## and tools of other sites inside a course stay empty. Formulas and fonts come from the images. Ordinary links always work.
+  youtube: false                 # videos from YouTube; Google then sees who watches, and its player loads Google's advertising scripts
+  outsideHosts: []               # [https://player.vimeo.com, "https://*.example.org"]; ["*"]: everything
+  trackingLog: false             # what every learner does, in the pod's log. Personal data
+  accessLog: true
+  logLevel: INFO                 # DEBUG | INFO | WARNING | ERROR
+  smtp:
+    enabled: false               # activation, new passwords, mass e-mails of courses
+    host: ""
+    port: 587
+    security: starttls           # starttls | tls | none
+    username: ""
+    existingSecret: ""           # key smtp-password
+    from: ""                     # empty: contactEmail
+  ## Open edX's own settings by their names (docs.openedx.org), for both sites, for the LMS and for Studio. They win over the chart's
+  settings: {}                   # {FEATURES: {ENABLE_SPECIAL_EXAMS: true}}
+  lmsSettings: {}
+  studioSettings: {}
+  ## More of them from a Secret of yours with the keys settings.yaml, lms.yaml and studio.yaml (each one is optional), for values nobody may read
+  settingsSecret: ""
+  envFrom: []
+
+## Processes 0: from size.
+lms:
+  replicas: 1
+  workers: 0
+  resources: {}
+studio:
+  replicas: 1
+  workers: 0
+  resources: {}
+worker:                          # background jobs: grades, e-mails, certificates; and for Studio: publishing, import, export, search
+  lms:
+    replicas: 1
+    workers: 0
+    resources: {}
+  studio:
+    replicas: 1
+    workers: 0
+    resources: {}
+pages:                           # the newer pages: sign-in, learner dashboard, course, course editor, grades ...
+  image:
+    registry: quay.io
+    repository: hygorhernane/openedx-mfe
+    tag: "verawood.2-1"
+    digest: ""
+    pullPolicy: IfNotPresent
+  replicas: 1
+  resources:
+    requests: {cpu: 10m, memory: 32Mi}
+    limits: {memory: 128Mi}
+
+## The first installation and every update: tables, search indexes, the administrator. Everything else waits for it.
+setup:
+  backoffLimit: 3
+  timeoutSeconds: 5400
+  resources: {}
+
+database:
+  mode: bundled                  # bundled: MariaDB 11.8 in one pod | external: MariaDB 10.11 or later, or MySQL 8.4
+  name: openedx
+  user: openedx
+  existingSecret: ""             # bundled: keys db-password and db-root-password; empty: generated and kept
+  image:
+    registry: registry.access.redhat.com
+    repository: hi/mariadb
+    tag: "11.8"
+    digest: ""
+    pullPolicy: IfNotPresent
+  resources: {}
+  external:
+    host: ""
+    port: 3306
+    existingSecret: ""           # key db-password
+    tls: true                    # encrypted, and the server's certificate and name are checked
+
+## Courses are kept in MongoDB. Its licence (SSPL) is not an open source licence: the chart runs the maker's own image for
+## demos and small sites. For a site you depend on, bring a MongoDB of your own with a replica set and backups.
+mongodb:
+  mode: bundled                  # bundled: MongoDB 7.0 in one pod | external
+  name: openedx
+  user: openedx
+  existingSecret: ""             # bundled: keys mongodb-password and mongodb-root-password; empty: generated and kept
+  image:
+    registry: docker.io
+    repository: library/mongo
+    tag: "7.0.50"
+    digest: ""
+    pullPolicy: IfNotPresent
+  resources: {}
+  external:
+    host: ""                     # one name, or several with commas
+    port: 27017
+    replicaSet: ""
+    authDatabase: admin
+    existingSecret: ""           # key mongodb-password
+    tls: true
+
+## Valkey: the queue of the background jobs, and the cache.
+cache:
+  mode: bundled                  # bundled | external
+  existingSecret: ""             # bundled: key cache-password; empty: generated and kept
+  image:
+    registry: quay.io
+    repository: hygorhernane/valkey
+    tag: "9.2.2-3"
+    digest: ""
+    pullPolicy: IfNotPresent
+  maxMemory: 256mb
+  resources:
+    requests: {cpu: 20m, memory: 96Mi}
+    limits: {memory: 512Mi}
+  external:
+    host: ""
+    port: 6379
+    username: ""
+    existingSecret: ""           # key cache-password; empty: no password
+    queueDatabase: 0
+    cacheDatabase: 1
+
+## Meilisearch: finds courses, course content and discussions. Its data can always be made again.
+search:
+  mode: bundled                  # bundled | external
+  indexPrefix: openedx_
+  existingSecret: ""             # bundled: key search-master-key (16 bytes or more); empty: generated and kept
+  image:
+    registry: quay.io
+    repository: hygorhernane/meilisearch
+    tag: "1.60.2-1"
+    digest: ""
+    pullPolicy: IfNotPresent
+  resources:
+    requests: {cpu: 50m, memory: 128Mi}
+    limits: {memory: 1Gi}
+  external:
+    host: ""
+    port: 7700
+    existingSecret: ""           # key search-key: allowed to do everything with the indexes that start with indexPrefix
+    keyUid: ""                   # the ID (uid) of that key; needed when the key is limited to some indexes
+
+persistence:
+  media:                         # pictures, files of learners, grade reports, exports. All of the application's pods use it
+    storageClass: ""
+    accessMode: ReadWriteOnce    # ReadWriteOnce keeps these pods on one node; ReadWriteMany for ha.enabled
+    size: 10Gi
+    existingClaim: ""
+  database: {storageClass: "", accessMode: ReadWriteOnce, size: 10Gi}
+  mongodb: {storageClass: "", accessMode: ReadWriteOnce, size: 10Gi}
+  cache: {storageClass: "", accessMode: ReadWriteOnce, size: 1Gi}      # jobs that still wait survive a restart
+  search: {storageClass: "", accessMode: ReadWriteOnce, size: 5Gi}
+
+ha:
+  enabled: false                 # two or more pods of every part of the application, on different nodes where possible. Needs ReadWriteMany and external databases
+
+## Three addresses. The sign-in is shared between them with cookies, so they need a common parent that belongs to this site alone:
+## learn.example.org, studio.learn.example.org and apps.learn.example.org share learn.example.org.
+exposure:
+  type: auto                     # route on OpenShift, ingress elsewhere; or none
+  host: ""                       # required: the learning site
+  studioHost: ""                 # empty: studio.<host>
+  pagesHost: ""                  # empty: apps.<host>
+  cookieDomain: ""               # empty: the closest common parent of the three
+  annotations: {}
+  tls:
+    enabled: true
+    termination: edge
+  ingress:
+    className: ""
+    tlsSecretName: ""            # one certificate for the three names
+requestTimeoutSeconds: 120       # for one request; uploads and imports take long
+
+networkPolicy:
+  enabled: true                  # only the three web addresses are reachable from outside the release
+  ## Who may open the site. Empty: everybody. Entries as in a NetworkPolicy, for OpenShift's router:
+  ## [{namespaceSelector: {matchLabels: {policy-group.network.openshift.io/ingress: ""}}}]
+  from: []
+
+## Certificate authorities of your own (databases, mail server), besides the public ones. The ConfigMap's keys must end in .crt or .pem.
+trustedCA:
+  existingConfigMap: ""
+
+monitoring:
+  exporter:
+    enabled: false               # numbers for Prometheus: requests of the LMS and Studio (9090), the queue (9121), the bundled database (9104)
+    cacheImage:
+      registry: quay.io
+      repository: hygorhernane/redis-exporter
+      tag: "1.101.0-1"
+      digest: ""
+      pullPolicy: IfNotPresent
+    databaseImage:
+      registry: quay.io
+      repository: hygorhernane/mysqld-exporter
+      tag: "0.21.0-2"
+      digest: ""
+      pullPolicy: IfNotPresent
+  serviceMonitor:
+    enabled: false               # needs exporter.enabled and the Prometheus Operator
+    interval: 30s
+  rules:
+    enabled: false               # alerts: a part is down, setup failed, disks almost full; with exporter.enabled also jobs that wait
+    maxWaiting: 500              # an alert when more jobs than this wait for 15 minutes; 0: no such alert
+  dashboards:
+    enabled: false               # a Grafana dashboard in a ConfigMap, found by its label; needs exporter.enabled
+    labels: {grafana_dashboard: "1"}
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+## restricted-v2 compatible; leave the IDs empty on OpenShift. Plain Kubernetes: fsGroup: 65532.
+podSecurityContext: {}
+containerSecurityContext:
+  readOnlyRootFilesystem: true
+
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

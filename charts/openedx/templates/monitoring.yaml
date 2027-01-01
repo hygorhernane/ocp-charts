@@ -1,0 +1,92 @@
+{{- $full := include "common.names.fullname" . -}}{{- $m := .Values.monitoring -}}{{- $ns := .Release.Namespace -}}{{- $v := .Values -}}
+{{- $parts := list (list "lms" "lms" 9090) (list "studio" "studio" 9090) -}}
+{{- if eq $v.database.mode "bundled" }}{{- $parts = append $parts (list "db" "database" 9104) }}{{- end -}}
+{{- if eq $v.cache.mode "bundled" }}{{- $parts = append $parts (list "cache" "cache" 9121) }}{{- end -}}
+{{- if $m.exporter.enabled }}
+{{- range $parts }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}-{{ index . 0 }}-metrics
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "metrics") | nindent 4 }}
+spec:
+  clusterIP: None
+  ports: [{name: metrics, port: {{ index . 2 }}, targetPort: {{ index . 2 }}, protocol: TCP}]
+  selector: {{- include "common.labels.selector" (dict "context" $ "component" (index . 1)) | nindent 4 }}
+{{- end }}
+{{- end }}
+{{- if $m.serviceMonitor.enabled }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "metrics") | nindent 4 }}
+spec:
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "metrics") | nindent 6 }}
+  endpoints: [{port: metrics, interval: {{ $m.serviceMonitor.interval }}}]
+{{- end }}
+{{- if $m.rules.enabled }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "metrics") | nindent 4 }}
+spec:
+  groups:
+    - name: {{ $full }}
+      rules:
+        {{- range $part, $text := dict "lms" "the learning site does not answer" "studio" "Studio does not answer" "pages" "the pages do not answer: nobody can sign in" "lms-worker" "no worker for grades, e-mails and certificates" "studio-worker" "no worker for publishing, import and export" }}
+        - alert: OpenEdx{{ $part | replace "-" " " | title | replace " " "" }}Down
+          expr: {{ printf "kube_deployment_status_replicas_available{namespace=%q,deployment=\"%s-%s\"} < 1" $ns $full $part | quote }}
+          for: 5m
+          labels: {severity: {{ ternary "critical" "warning" (has $part (list "lms" "pages")) }}}
+          annotations: {summary: "Open edX {{ $full }}: {{ $text }}"}
+        {{- end }}
+        {{- range $x := list (list "Database" "db" $v.database.mode $v.persistence.database) (list "Mongodb" "mongodb" $v.mongodb.mode $v.persistence.mongodb) (list "Cache" "cache" $v.cache.mode $v.persistence.cache) (list "Search" "search" $v.search.mode $v.persistence.search) }}
+        {{- if eq (index $x 2) "bundled" }}
+        - alert: OpenEdx{{ index $x 0 }}Down
+          expr: {{ printf "kube_statefulset_status_replicas_ready{namespace=%q,statefulset=\"%s-%s\"} < 1" $ns $full (index $x 1) | quote }}
+          for: 5m
+          labels: {severity: {{ ternary "warning" "critical" (eq (index $x 1) "search") }}}
+          annotations: {summary: "Open edX {{ $full }}: {{ index $x 1 }} does not answer"}
+        - alert: OpenEdx{{ index $x 0 }}VolumeAlmostFull
+          expr: {{ printf "kubelet_volume_stats_available_bytes{namespace=%q,persistentvolumeclaim=\"data-%s-%s-0\"} / kubelet_volume_stats_capacity_bytes < 0.15" $ns $full (index $x 1) | quote }}
+          for: 10m
+          labels: {severity: warning}
+          annotations: {summary: "Open edX {{ $full }}: less than 15% of the volume of {{ index $x 1 }} is free"}
+        {{- end }}
+        {{- end }}
+        - alert: OpenEdxMediaVolumeAlmostFull
+          expr: {{ printf "kubelet_volume_stats_available_bytes{namespace=%q,persistentvolumeclaim=%q} / kubelet_volume_stats_capacity_bytes < 0.15" $ns (include "openedx.mediaClaim" .) | quote }}
+          for: 10m
+          labels: {severity: warning}
+          annotations: {summary: "Open edX {{ $full }}: less than 15% of the volume for pictures and files is free"}
+        - alert: OpenEdxSetupFailed
+          expr: {{ printf "max by (job_name) (kube_job_status_failed{namespace=%q,job_name=%q}) > 0 unless max by (job_name) (kube_job_status_succeeded{namespace=%q,job_name=%q}) > 0" $ns (include "openedx.setupName" .) $ns (include "openedx.setupName" .) | quote }}
+          for: 10m
+          labels: {severity: critical}
+          annotations: {summary: "Open edX {{ $full }}: the setup job failed, so the new pods wait for it. Its log says why"}
+        {{- if and $m.exporter.enabled (eq $v.cache.mode "bundled") (int $m.rules.maxWaiting) }}
+        - alert: OpenEdxJobsWait
+          expr: {{ printf "sum(redis_key_size{namespace=%q,service=\"%s-cache-metrics\",key=~\"edx[.].+\"}) > %d" $ns $full (int $m.rules.maxWaiting) | quote }}
+          for: 15m
+          labels: {severity: warning}
+          annotations: {summary: "Open edX {{ $full }}: more than {{ int $m.rules.maxWaiting }} background jobs wait. Are the workers busy or stuck?"}
+        {{- end }}
+{{- end }}
+{{- if $m.dashboards.enabled }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-dashboard
+  labels:
+    {{- include "common.labels.standard" (dict "context" $ "component" "metrics") | nindent 4 }}
+    {{- toYaml $m.dashboards.labels | nindent 4 }}
+data:
+  {{ $full }}.json: {{ .Files.Get "files/dashboard.json" | toJson }}
+{{- end }}

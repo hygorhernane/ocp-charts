@@ -1,0 +1,62 @@
+{{- if eq .Values.cache.mode "bundled" }}
+{{- $v := .Values -}}{{- $name := printf "%s-cache" (include "common.names.fullname" .) -}}{{- $x := $v.monitoring.exporter }}
+# Keeps the jobs that wait, so it writes to a volume. The cache is a database of its own in it.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $name }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "cache") | nindent 4 }}
+spec:
+  replicas: 1
+  podManagementPolicy: Parallel
+  serviceName: {{ $name }}
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "cache") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "common.labels.selector" (dict "context" $ "component" "cache") | nindent 8 }}
+    spec:
+      {{- include "openedx.pod" . | nindent 6 }}
+      containers:
+        - name: valkey
+          image: {{ include "common.images.image" (dict "image" $v.cache.image "context" $) }}
+          imagePullPolicy: {{ $v.cache.image.pullPolicy }}
+          {{- include "common.security.container" . | nindent 10 }}
+          # volatile-lru: only what has an end date may be thrown away when memory is short. Jobs have none.
+          args: [valkey-server, /etc/valkey/valkey.conf, --maxmemory, {{ $v.cache.maxMemory | quote }}, --maxmemory-policy, volatile-lru, --appendonly, "yes"]
+          env: [{name: VALKEY_PASSWORD_FILE, value: /secrets/cache-password}]
+          ports: [{name: valkey, containerPort: 6379}]
+          readinessProbe: {tcpSocket: {port: valkey}, periodSeconds: 5}
+          livenessProbe: {tcpSocket: {port: valkey}, periodSeconds: 20, timeoutSeconds: 5}
+          resources: {{- toYaml $v.cache.resources | nindent 12 }}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+            - {name: tmp, mountPath: /tmp}
+            - {name: secrets, mountPath: /secrets, readOnly: true}
+        {{- if $x.enabled }}
+        - name: metrics
+          image: {{ include "common.images.image" (dict "image" $x.cacheImage "context" $) }}
+          imagePullPolicy: {{ $x.cacheImage.pullPolicy }}
+          {{- include "common.security.container" . | nindent 10 }}
+          env:
+            - {name: REDIS_ADDR, value: "redis://127.0.0.1:6379"}
+            - {name: REDIS_EXPORTER_CHECK_SINGLE_KEYS, value: "db0=edx.lms.core.default,db0=edx.lms.core.high,db0=edx.lms.core.high_mem,db0=edx.cms.core.default,db0=edx.cms.core.high,db0=edx.cms.core.low"}
+            - {name: REDIS_PASSWORD, valueFrom: {secretKeyRef: {name: {{ include "openedx.cacheSecret" . }}, key: cache-password}}}
+          ports: [{name: metrics, containerPort: 9121}]
+          resources: {requests: {cpu: 10m, memory: 24Mi}, limits: {memory: 96Mi}}
+        {{- end }}
+      volumes:
+        - {name: tmp, emptyDir: {}}
+        - {name: secrets, secret: {secretName: {{ include "openedx.cacheSecret" . }}, defaultMode: 0440, items: [{key: cache-password, path: cache-password}]}}
+  volumeClaimTemplates:
+    {{- include "openedx.claim" (dict "context" $ "name" "data" "component" "cache" "p" $v.persistence.cache) | nindent 4 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "cache") | nindent 4 }}
+spec:
+  ports: [{name: valkey, port: 6379, targetPort: 6379, protocol: TCP}]
+  selector: {{- include "common.labels.selector" (dict "context" $ "component" "cache") | nindent 4 }}
+{{- end }}

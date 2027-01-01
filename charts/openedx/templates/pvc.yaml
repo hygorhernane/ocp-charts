@@ -1,0 +1,16 @@
+{{- $p := .Values.persistence.media -}}
+{{- if not $p.existingClaim }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "openedx.mediaClaim" . }}
+  labels: {{- include "common.labels.standard" (dict "context" $) | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep      # helm uninstall leaves the files of the site
+spec:
+  accessModes: [{{ $p.accessMode }}]
+  {{- with $p.storageClass }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources: {requests: {storage: {{ $p.size }}}}
+{{- end }}

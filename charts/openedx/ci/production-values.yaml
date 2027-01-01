@@ -1,0 +1,42 @@
+# Two pods of every part, databases, queue and search outside, own passwords and names, monitoring.
+size: medium
+ha: {enabled: true}
+exposure:
+  host: learn.example.org
+  studioHost: studio.learn.example.org
+  pagesHost: apps.learn.example.org
+  cookieDomain: learn.example.org
+openedx:
+  name: Example University
+  contactEmail: help@example.org
+  contactAddress: 1 Example Street, Example City
+  existingSecret: openedx-keys
+  admin: {username: course-team, email: courses@example.org, existingSecret: openedx-admin}
+  registration: true
+  smtp: {enabled: true, host: smtp.example.org, port: 465, security: tls, username: learn, existingSecret: openedx-smtp, from: "no-reply@example.org"}
+  settings: {FEATURES: {ENABLE_MKTG_SITE: false}}
+  settingsSecret: openedx-settings
+worker:
+  lms: {replicas: 3}
+database:
+  mode: external
+  external: {host: mariadb.databases.svc, existingSecret: openedx-database}
+mongodb:
+  mode: external
+  external: {host: "mongo-0.databases.svc,mongo-1.databases.svc,mongo-2.databases.svc", replicaSet: rs0, existingSecret: openedx-mongodb}
+cache:
+  mode: external
+  external: {host: valkey.databases.svc, existingSecret: openedx-cache}
+search:
+  mode: external
+  external: {host: meilisearch.databases.svc, existingSecret: openedx-search}
+trustedCA: {existingConfigMap: company-ca}
+persistence:
+  media: {accessMode: ReadWriteMany, storageClass: shared-files, size: 200Gi}
+networkPolicy:
+  from: [{namespaceSelector: {matchLabels: {policy-group.network.openshift.io/ingress: ""}}}]
+monitoring:
+  exporter: {enabled: true}
+  serviceMonitor: {enabled: true}
+  rules: {enabled: true}
+  dashboards: {enabled: true}

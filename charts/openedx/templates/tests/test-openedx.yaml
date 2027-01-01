@@ -1,0 +1,29 @@
+{{- $full := include "common.names.fullname" . -}}
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ $full }}-test
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "test") | nindent 4 }}
+  annotations:
+    helm.sh/hook: test
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  restartPolicy: Never
+  {{- include "openedx.pod" . | nindent 2 }}
+  containers:
+    - name: test
+      {{- include "openedx.container" . | nindent 6 }}
+      command: [python, -I, /scripts/test.py]
+      env:
+        - {name: RELEASE_FULLNAME, value: {{ $full }}}
+        - {name: ADMIN_USER, value: {{ .Values.openedx.admin.username | quote }}}
+        {{- range $site := list "lms" "studio" "pages" }}
+        - {name: HOST_{{ upper $site }}, value: {{ include "openedx.host" (dict "context" $ "site" $site) | quote }}}
+        {{- end }}
+      resources: {requests: {cpu: 20m, memory: 48Mi}, limits: {memory: 192Mi}}
+      volumeMounts:
+        - {name: tmp, mountPath: /tmp}
+        - {name: scripts, mountPath: /scripts, readOnly: true}
+  volumes:
+    - {name: tmp, emptyDir: {}}
+    - {name: scripts, configMap: {name: {{ $full }}-scripts}}

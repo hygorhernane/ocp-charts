@@ -1,0 +1,54 @@
+{{- $v := .Values -}}{{- $full := include "common.names.fullname" . -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $) | nindent 4 }}
+data: {{- include "openedx.env" . | nindent 2 }}
+---
+# openedx.settings, openedx.lmsSettings and openedx.studioSettings
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-settings
+  labels: {{- include "common.labels.standard" (dict "context" $) | nindent 4 }}
+data: {{- include "openedx.settings" . | nindent 2 }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-pages
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "pages") | nindent 4 }}
+data:
+  site.conf: |
+    upstream openedx_lms    { server {{ $full }}-lms:8000; }
+    upstream openedx_search { server {{ include "openedx.search" . }}; }
+    map "" $openedx_lms_host   { default {{ include "openedx.host" (dict "context" $ "site" "lms") }}; }
+    map "" $openedx_lms_url    { default {{ include "openedx.url" (dict "context" $ "site" "lms") }}; }
+    map "" $openedx_studio_url { default {{ include "openedx.url" (dict "context" $ "site" "studio") }}; }
+    map "" $openedx_outside_hosts { default {{ include "openedx.outsideHosts" . | fromJsonArray | join " " | quote }}; }
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-scripts
+  labels: {{- include "common.labels.standard" (dict "context" $) | nindent 4 }}
+data:
+  {{- (.Files.Glob "files/scripts/*.py").AsConfig | nindent 2 }}
+{{- if eq $v.mongodb.mode "bundled" }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-mongodb-init
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "mongodb") | nindent 4 }}
+data:
+  # Runs once, on an empty volume: an account for Open edX that can use its own databases only.
+  account.js: |
+    const fs = require("fs");
+    db.getSiblingDB("admin").createUser({
+      user: {{ $v.mongodb.user | toJson }},
+      pwd: fs.readFileSync("/secrets/mongodb-password", "utf8").trim(),
+      roles: [{role: "readWrite", db: {{ $v.mongodb.name | toJson }}}, {role: "readWrite", db: {{ printf "%s_forum" $v.mongodb.name | toJson }}}],
+    });
+{{- end }}

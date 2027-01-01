@@ -1,0 +1,32 @@
+{{- if eq (include "common.exposure.type" .) "ingress" }}
+{{- $e := .Values.exposure }}{{- $full := include "common.names.fullname" . }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $) | nindent 4 }}
+  {{- with $e.annotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with $e.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  {{- if and $e.tls.enabled $e.ingress.tlsSecretName }}
+  tls:
+    - hosts:
+        {{- range $site := list "lms" "studio" "pages" }}
+        - {{ include "openedx.host" (dict "context" $ "site" $site) | quote }}
+        {{- end }}
+      secretName: {{ $e.ingress.tlsSecretName }}
+  {{- end }}
+  rules:
+    {{- range $site := list "lms" "studio" "pages" }}
+    - host: {{ include "openedx.host" (dict "context" $ "site" $site) | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend: {service: {name: {{ $full }}-{{ $site }}, port: {name: http}}}
+    {{- end }}
+{{- end }}

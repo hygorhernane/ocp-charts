@@ -1,0 +1,94 @@
+{{- if eq .Values.database.mode "bundled" }}
+{{- $v := .Values -}}{{- $full := include "common.names.fullname" . -}}{{- $name := printf "%s-db" $full -}}{{- $x := $v.monitoring.exporter -}}
+{{- $size := include "openedx.size" (dict "context" $ "part" "db") | fromYamlArray -}}
+{{- $ping := list "mariadb" "--defaults-file=/var/lib/mysql/data/.my-healthcheck.cnf" "--host=127.0.0.1" "--protocol=tcp" "-e" "SELECT 1" | toJson }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $name }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "database") | nindent 4 }}
+spec:
+  replicas: 1
+  podManagementPolicy: Parallel      # so that a corrected setting also replaces a pod that never became ready
+  serviceName: {{ $name }}
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "database") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "common.labels.selector" (dict "context" $ "component" "database") | nindent 8 }}
+      {{- if $x.enabled }}
+      annotations: {checksum/metrics: {{ include "openedx.metricsSql" . | sha256sum | trunc 16 | quote }}}
+      {{- end }}
+    spec:
+      {{- include "openedx.pod" . | nindent 6 }}
+      terminationGracePeriodSeconds: 120
+      containers:
+        - name: mariadb
+          image: {{ include "common.images.image" (dict "image" $v.database.image "context" $) }}
+          imagePullPolicy: {{ $v.database.image.pullPolicy }}
+          {{- include "common.security.container" . | nindent 10 }}
+          args:
+            - mariadbd
+            - --skip-log-error      # log to the container's output
+            - --datadir=/var/lib/mysql/data
+            - --socket=/run/mariadb/mariadb.sock
+            - --tmpdir=/tmp
+            - --innodb-buffer-pool-size={{ index $size 0 }}
+            - --max-allowed-packet=64M
+            - --character-set-server=utf8mb4
+            - --collation-server=utf8mb4_unicode_ci
+            {{- if $x.enabled }}
+            - --init-file=/metrics/init.sql
+            {{- end }}
+          env:
+            - {name: MARIADB_DATABASE, value: {{ $v.database.name | quote }}}
+            - {name: MARIADB_USER, value: {{ $v.database.user | quote }}}
+            - {name: MARIADB_PASSWORD_FILE, value: /secrets/db-password}
+            - {name: MARIADB_ROOT_PASSWORD_FILE, value: /secrets/db-root-password}
+            - {name: MARIADB_ROOT_HOST, value: localhost}
+            - {name: MARIADB_AUTO_UPGRADE, value: "1"}
+            - {name: TMPDIR, value: /tmp}
+          ports: [{name: mariadb, containerPort: 3306}]
+          startupProbe: {exec: {command: {{ $ping }}}, periodSeconds: 5, timeoutSeconds: 5, failureThreshold: 120}
+          readinessProbe: {exec: {command: {{ $ping }}}, periodSeconds: 10, timeoutSeconds: 5}
+          livenessProbe: {exec: {command: {{ $ping }}}, periodSeconds: 20, timeoutSeconds: 10, failureThreshold: 6}
+          resources: {{- include "openedx.resources" (dict "context" $ "part" "db" "own" $v.database.resources) | nindent 12 }}
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/mysql}
+            - {name: tmp, mountPath: /tmp}
+            - {name: run, mountPath: /run/mariadb}
+            - {name: secrets, mountPath: /secrets, readOnly: true}
+            {{- if $x.enabled }}
+            - {name: metrics, mountPath: /metrics, readOnly: true}
+        - name: metrics
+          image: {{ include "common.images.image" (dict "image" $x.databaseImage "context" $) }}
+          imagePullPolicy: {{ $x.databaseImage.pullPolicy }}
+          {{- include "common.security.container" . | nindent 10 }}
+          args: ["--mysqld.address=127.0.0.1:3306", "--mysqld.username=exporter"]
+          env: [{name: MYSQLD_EXPORTER_PASSWORD, valueFrom: {secretKeyRef: {name: {{ $full }}-metrics, key: password}}}]
+          ports: [{name: metrics, containerPort: 9104}]
+          resources: {requests: {cpu: 10m, memory: 24Mi}, limits: {memory: 96Mi}}
+            {{- end }}
+      volumes:
+        - {name: tmp, emptyDir: {}}
+        - {name: run, emptyDir: {}}
+        - name: secrets
+          secret:
+            secretName: {{ include "openedx.dbSecret" . }}
+            defaultMode: 0440
+            items: [{key: db-password, path: db-password}, {key: db-root-password, path: db-root-password}]
+        {{- if $x.enabled }}
+        - {name: metrics, secret: {secretName: {{ $full }}-metrics, defaultMode: 0440, items: [{key: init.sql, path: init.sql}]}}
+        {{- end }}
+  volumeClaimTemplates:
+    {{- include "openedx.claim" (dict "context" $ "name" "data" "component" "database" "p" $v.persistence.database) | nindent 4 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "database") | nindent 4 }}
+spec:
+  ports: [{name: mariadb, port: 3306, targetPort: 3306, protocol: TCP}]
+  selector: {{- include "common.labels.selector" (dict "context" $ "component" "database") | nindent 4 }}
+{{- end }}

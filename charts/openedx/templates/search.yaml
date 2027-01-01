@@ -1,0 +1,48 @@
+{{- if eq .Values.search.mode "bundled" }}
+{{- $v := .Values -}}{{- $name := printf "%s-search" (include "common.names.fullname" .) }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $name }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "search") | nindent 4 }}
+spec:
+  replicas: 1
+  podManagementPolicy: Parallel
+  serviceName: {{ $name }}
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "search") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "common.labels.selector" (dict "context" $ "component" "search") | nindent 8 }}
+    spec:
+      {{- include "openedx.pod" . | nindent 6 }}
+      terminationGracePeriodSeconds: 10      # Meilisearch does not react to the stop signal; what it has confirmed is already on the volume
+      containers:
+        - name: meilisearch
+          image: {{ include "common.images.image" (dict "image" $v.search.image "context" $) }}
+          imagePullPolicy: {{ $v.search.image.pullPolicy }}
+          {{- include "common.security.container" . | nindent 10 }}
+          env:
+            - {name: MEILI_MASTER_KEY, valueFrom: {secretKeyRef: {name: {{ include "openedx.searchSecret" . }}, key: search-master-key}}}
+          ports: [{name: http, containerPort: 7700}]
+          startupProbe: {httpGet: {path: /health, port: http}, periodSeconds: 5, failureThreshold: 60}
+          readinessProbe: {httpGet: {path: /health, port: http}, periodSeconds: 10, timeoutSeconds: 5}
+          livenessProbe: {httpGet: {path: /health, port: http}, periodSeconds: 20, timeoutSeconds: 10, failureThreshold: 6}
+          resources: {{- toYaml $v.search.resources | nindent 12 }}
+          volumeMounts:
+            - {name: data, mountPath: /meili_data}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - {name: tmp, emptyDir: {}}
+  volumeClaimTemplates:
+    {{- include "openedx.claim" (dict "context" $ "name" "data" "component" "search" "p" $v.persistence.search) | nindent 4 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "search") | nindent 4 }}
+spec:
+  ports: [{name: http, port: 7700, targetPort: 7700, protocol: TCP}]
+  selector: {{- include "common.labels.selector" (dict "context" $ "component" "search") | nindent 4 }}
+{{- end }}

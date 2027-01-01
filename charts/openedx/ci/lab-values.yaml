@@ -1,0 +1,12 @@
+# A small school: everything in the cluster, e-mail through the school's server, accounts made by the administrators.
+exposure: {host: learn.example.com}
+openedx:
+  name: Example School
+  language: pt-br
+  contactEmail: help@example.com
+  smtp: {enabled: true, host: smtp.example.com, username: learn, existingSecret: openedx-smtp}
+persistence:
+  media: {size: 50Gi}
+monitoring:
+  exporter: {enabled: true}
+  rules: {enabled: true}

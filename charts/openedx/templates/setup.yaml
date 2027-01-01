@@ -1,0 +1,41 @@
+{{- $v := .Values -}}{{- $full := include "common.names.fullname" . -}}{{- $o := $v.openedx -}}
+# The first installation and every update. The name changes with everything the Job works with, so a change makes a new Job and no change keeps it.
+# Every step can run again. The other pods wait for the Job with the same OPENEDX_SETUP_ID.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "openedx.setupName" . }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "setup") | nindent 4 }}
+spec:
+  backoffLimit: {{ int $v.setup.backoffLimit }}
+  activeDeadlineSeconds: {{ int $v.setup.timeoutSeconds }}
+  template:
+    metadata:
+      labels:
+        {{- include "common.labels.selector" (dict "context" $ "component" "setup") | nindent 8 }}
+        openedx-app: "true"
+    spec:
+      restartPolicy: Never
+      {{- include "openedx.pod" . | nindent 6 }}
+      {{- include "openedx.affinity" . | nindent 6 }}
+      {{- with include "openedx.caStep" . }}
+      initContainers: {{- . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: setup
+          {{- include "openedx.container" . | nindent 10 }}
+          args: [setup{{ if $v.demo.enabled }}, --demo{{ end }}]
+          envFrom: {{- include "openedx.envFrom" . | nindent 12 }}
+          env:
+            - {name: OPENEDX_SETUP_ID, value: {{ include "openedx.setupId" . | quote }}}
+            - {name: OPENEDX_ADMIN_USER, value: {{ $o.admin.username | quote }}}
+            - {name: OPENEDX_ADMIN_EMAIL, value: {{ default $o.contactEmail $o.admin.email | quote }}}
+            - {name: OPENEDX_ADMIN_PASSWORD_FILE, value: /secrets/admin-password}
+            {{- if $v.demo.enabled }}
+            - {name: OPENEDX_LEARNER_USER, value: learner}
+            - {name: OPENEDX_LEARNER_EMAIL, value: {{ printf "learner@%s" (splitList "@" $o.contactEmail | last) | quote }}}
+            - {name: OPENEDX_LEARNER_PASSWORD_FILE, value: /secrets/learner-password}
+            {{- end }}
+          resources: {{- include "openedx.resources" (dict "context" $ "part" "setup" "own" $v.setup.resources) | nindent 12 }}
+          volumeMounts: {{- include "openedx.mounts" . | nindent 12 }}
+      volumes: {{- include "openedx.volumes" (dict "context" $ "setup" true) | nindent 8 }}

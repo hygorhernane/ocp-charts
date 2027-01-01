@@ -163,6 +163,8 @@
 | `backup.restoreIncomplete` | Also restore a backup that lost some files |
 | `backup.restorePrefix` | Read the backups of another installation from the bucket, and still write to its own folder |
 | `netbox.plugins`, `netbox.pluginsConfig`, `netbox.pythonConfig`, `netbox.extraHosts`, `netbox.updateCheck` | Plugins that are in the image and their settings; settings that YAML cannot say; more names it answers to; asking for new versions, off by default (NetBox) |
+| `openedx.youtube`, `openedx.outsideHosts`, `openedx.settings`, `openedx.lmsSettings`, `openedx.studioSettings`, `openedx.settingsSecret` | What pages may load from other companies, closed by default; Open edX's own settings for both sites or one of them, also from a Secret (Open edX) |
+| `exposure.studioHost`, `exposure.pagesHost`, `exposure.cookieDomain` | The other two names of the site, and the parent for their shared sign-in (Open edX) |
 | `worker.replicas`, `worker.queues`, `media.storage` | Workers for webhooks and scripts; uploaded files on a volume or in the bucket |
 | `spill.enabled/size` | Disk for work that does not fit into memory |
 | `faultTolerance.enabled/policy` | Work survives the loss of a worker, with a bucket for what is half done |

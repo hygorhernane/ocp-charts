@@ -1,0 +1,63 @@
+{{- if eq .Values.mongodb.mode "bundled" }}
+{{- $v := .Values -}}{{- $name := printf "%s-mongodb" (include "common.names.fullname" .) -}}
+{{- $size := include "openedx.size" (dict "context" $ "part" "mongodb") | fromYamlArray }}
+# The maker's own image. Licence: SSPL, not an open source licence. One server; for a site you depend on, set mongodb.mode=external.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $name }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "mongodb") | nindent 4 }}
+spec:
+  replicas: 1
+  podManagementPolicy: Parallel      # so that a corrected setting also replaces a pod that never became ready
+  serviceName: {{ $name }}
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "mongodb") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "common.labels.selector" (dict "context" $ "component" "mongodb") | nindent 8 }}
+    spec:
+      {{- include "openedx.pod" . | nindent 6 }}
+      terminationGracePeriodSeconds: 120
+      containers:
+        - name: mongodb
+          image: {{ include "common.images.image" (dict "image" $v.mongodb.image "context" $) }}
+          imagePullPolicy: {{ $v.mongodb.image.pullPolicy }}
+          {{- include "common.security.container" . | nindent 10 }}
+          args: [mongod, --quiet, --bind_ip_all, --wiredTigerCacheSizeGB, {{ index $size 0 | quote }}, --setParameter, diagnosticDataCollectionEnabled=false]
+          env:
+            - {name: MONGO_INITDB_ROOT_USERNAME, value: root}
+            - {name: MONGO_INITDB_ROOT_PASSWORD_FILE, value: /secrets/mongodb-root-password}
+            - {name: HOME, value: /tmp}
+          ports: [{name: mongodb, containerPort: 27017}]
+          startupProbe: {tcpSocket: {port: mongodb}, periodSeconds: 5, failureThreshold: 120}
+          readinessProbe: {tcpSocket: {port: mongodb}, periodSeconds: 10}
+          livenessProbe: {tcpSocket: {port: mongodb}, periodSeconds: 20, timeoutSeconds: 10, failureThreshold: 6}
+          resources: {{- include "openedx.resources" (dict "context" $ "part" "mongodb" "own" $v.mongodb.resources) | nindent 12 }}
+          volumeMounts:
+            - {name: data, mountPath: /data/db}
+            - {name: config, mountPath: /data/configdb}
+            - {name: tmp, mountPath: /tmp}
+            - {name: init, mountPath: /docker-entrypoint-initdb.d, readOnly: true}
+            - {name: secrets, mountPath: /secrets, readOnly: true}
+      volumes:
+        - {name: tmp, emptyDir: {}}
+        - {name: config, emptyDir: {}}
+        - {name: init, configMap: {name: {{ $name }}-init}}
+        - name: secrets
+          secret:
+            secretName: {{ include "openedx.mongodbSecret" . }}
+            defaultMode: 0440
+            items: [{key: mongodb-password, path: mongodb-password}, {key: mongodb-root-password, path: mongodb-root-password}]
+  volumeClaimTemplates:
+    {{- include "openedx.claim" (dict "context" $ "name" "data" "component" "mongodb" "p" $v.persistence.mongodb) | nindent 4 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "mongodb") | nindent 4 }}
+spec:
+  ports: [{name: mongodb, port: 27017, targetPort: 27017, protocol: TCP}]
+  selector: {{- include "common.labels.selector" (dict "context" $ "component" "mongodb") | nindent 4 }}
+{{- end }}

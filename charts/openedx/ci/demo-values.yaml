@@ -1,0 +1,8 @@
+# A first look: a small course and a learner in it, with generated passwords.
+demo: {enabled: true}
+exposure: {host: learn.example.com}
+openedx:
+  name: Example Academy
+  contactEmail: help@example.com
+  registration: true
+  skipEmailVerification: true

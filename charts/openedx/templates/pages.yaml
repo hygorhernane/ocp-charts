@@ -1,0 +1,66 @@
+{{- $v := .Values -}}{{- $name := printf "%s-pages" (include "common.names.fullname" .) -}}{{- $n := int $v.pages.replicas -}}{{- if and $v.ha.enabled (lt $n 2) }}{{- $n = 2 }}{{- end -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "pages") | nindent 4 }}
+spec:
+  replicas: {{ $n }}
+  strategy: {type: RollingUpdate, rollingUpdate: {maxUnavailable: 0, maxSurge: 1}}
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "pages") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "common.labels.selector" (dict "context" $ "component" "pages") | nindent 8 }}
+      annotations:
+        checksum/site: {{ list (include "openedx.host" (dict "context" $ "site" "lms")) (include "openedx.url" (dict "context" $ "site" "studio")) (include "openedx.search" .) | toString | sha256sum | trunc 16 | quote }}
+        {{- with $v.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- include "openedx.pod" . | nindent 6 }}
+      {{- with $v.affinity }}
+      affinity: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "pages") | nindent 14 }}
+      containers:
+        - name: nginx
+          image: {{ include "common.images.image" (dict "image" $v.pages.image "context" $) }}
+          imagePullPolicy: {{ $v.pages.image.pullPolicy }}
+          {{- include "common.security.container" . | nindent 10 }}
+          ports: [{name: http, containerPort: 8080}]
+          readinessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 5}
+          livenessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 20, timeoutSeconds: 5}
+          resources: {{- toYaml $v.pages.resources | nindent 12 }}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+            - {name: site, mountPath: /etc/nginx/openedx, readOnly: true}
+      volumes:
+        - {name: tmp, emptyDir: {}}
+        - {name: site, configMap: {name: {{ $name }}}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "pages") | nindent 4 }}
+spec:
+  ports: [{name: http, port: 8080, targetPort: 8080, protocol: TCP}]
+  selector: {{- include "common.labels.selector" (dict "context" $ "component" "pages") | nindent 4 }}
+{{- if gt $n 1 }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $name }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "pages") | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "pages") | nindent 6 }}
+{{- end }}

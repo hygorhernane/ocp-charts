@@ -1,0 +1,35 @@
+{{- $full := include "common.names.fullname" . -}}{{- $v := .Values -}}{{- $ns := .Release.Namespace -}}{{- $o := $v.openedx -}}
+Open edX is being installed in namespace {{ $ns }}. The first time takes 10 to 20 minutes: a job makes about 1,300 changes in the database, and everything else waits for it.
+
+Follow it:       kubectl -n {{ $ns }} logs -f job/{{ include "openedx.setupName" . }}
+
+Learning site:   {{ include "openedx.url" (dict "context" $ "site" "lms") }}
+Studio:          {{ include "openedx.url" (dict "context" $ "site" "studio") }}
+Administration:  {{ include "openedx.url" (dict "context" $ "site" "lms") }}/admin
+Administrator:   {{ $o.admin.username }} ({{ default $o.contactEmail $o.admin.email }})
+Password:        kubectl -n {{ $ns }} get secret {{ include "openedx.adminSecret" . }} -o jsonpath='{.data.admin-password}' | base64 -d
+                 (the one of the first installation; when you change it in Open edX, this Secret stays as it is)
+{{- if $v.demo.enabled }}
+Demo learner:    learner, password: kubectl -n {{ $ns }} get secret {{ $full }}-learner -o jsonpath='{.data.learner-password}' | base64 -d
+{{- end }}
+
+Check:           helm test {{ .Release.Name }} -n {{ $ns }} --timeout 10m
+
+The three addresses share their sign-in with cookies for the name they have in common ({{ default (include "openedx.host" (dict "context" $ "site" "lms")) $v.exposure.cookieDomain }} or its parent). That name should belong to this site alone.
+{{- if not $o.registration }}
+Strangers cannot make an account (openedx.registration). Administrators make accounts at /admin/auth/user/.
+{{- end }}
+{{- if not (or $o.youtube $o.outsideHosts) }}
+Browsers load nothing from other companies, so videos from YouTube and pictures of other sites inside a course stay empty (openedx.youtube, openedx.outsideHosts).
+{{- end }}
+{{- if not $o.smtp.enabled }}
+No e-mail: activation links, new passwords and messages of courses need openedx.smtp.
+{{- end }}
+{{- if eq $v.mongodb.mode "bundled" }}
+
+MongoDB runs as one pod from its maker's image. Its licence (SSPL) is not an open source licence. For a site you depend on: mongodb.mode=external.
+{{- end }}
+{{- if or (eq $v.database.mode "bundled") (eq $v.mongodb.mode "bundled") }}
+
+No backups are made by this chart. A backup is MariaDB, MongoDB and the volume {{ include "openedx.mediaClaim" . }}, of the same moment, and the Secret {{ include "openedx.secret" . }}. The README shows how.
+{{- end }}
