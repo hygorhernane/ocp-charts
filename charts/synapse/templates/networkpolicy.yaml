@@ -1,0 +1,67 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- $v := .Values }}{{ $full := include "common.names.fullname" . }}{{ $route := eq (include "common.exposure.type" .) "route" }}
+# Ports are numbers, not names: with a name, OpenShift 5.0's network let other ports of the pod through.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $) | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $) | nindent 6 }}
+  policyTypes: [Ingress]      # nothing may come in, except what the policies below allow
+{{- range $part, $port := dict "server" 8008 "element" 8080 }}
+{{- if or (eq $part "server") $v.element.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $full }}-{{ $part }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" $part) | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" $part) | nindent 6 }}
+  policyTypes: [Ingress{{ if eq $part "element" }}, Egress{{ end }}]      # {{ if eq $part "element" }}Element Web itself talks to nobody; the browser does{{ else }}Synapse has to reach what the values name: database, mail, sign-in service{{ end }}
+  ingress:
+    - ports: [{port: {{ $port }}, protocol: TCP}]
+      {{- if or $route $v.networkPolicy.from }}
+      from:
+        - podSelector:
+            matchLabels:
+              {{- include "common.labels.selector" (dict "context" $) | nindent 14 }}
+              synapse-client: "true"
+        {{- if $route }}
+        - namespaceSelector: {matchLabels: {policy-group.network.openshift.io/ingress: ""}}      # the router
+        {{- end }}
+        {{- with $v.networkPolicy.from }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- end }}
+    {{- if and (eq $part "server") $v.monitoring.metrics.enabled }}
+    - ports: [{port: 9000, protocol: TCP}]
+      {{- if eq (include "common.capabilities.isOpenShift" $) "true" }}
+      from: [{namespaceSelector: {matchLabels: {network.openshift.io/policy-group: monitoring}}}]      # Prometheus
+      {{- end }}
+    {{- end }}
+{{- end }}
+{{- end }}
+{{- if eq $v.database.mode "bundled" }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $full }}-db
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "database") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "database") | nindent 6 }}
+  policyTypes: [Ingress, Egress]      # the database has nobody to talk to
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "common.labels.selector" (dict "context" $) | nindent 14 }}
+              synapse-database: "true"
+      ports: [{port: 5432, protocol: TCP}]
+{{- end }}
+{{- end }}

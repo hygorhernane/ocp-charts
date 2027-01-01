@@ -1,0 +1,60 @@
+{{- if eq .Values.cache.mode "bundled" }}
+{{- $name := printf "%s-cache" (include "common.names.fullname" .) -}}{{- $c := .Values.cache -}}
+# One pod with a volume: jobs that wait survive a restart.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $name }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "cache") | nindent 4 }}
+spec:
+  replicas: 1
+  podManagementPolicy: Parallel
+  serviceName: {{ $name }}
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "cache") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "common.labels.selector" (dict "context" $ "component" "cache") | nindent 8 }}
+    spec:
+      {{- include "netbox.pod" . | nindent 6 }}
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: valkey
+          image: {{ include "common.images.image" (dict "image" $c.image "context" $) }}
+          imagePullPolicy: {{ $c.image.pullPolicy }}
+          {{- include "common.security.container" . | nindent 10 }}
+          # volatile-lru: when it is full, only what may be forgotten goes; waiting jobs never.
+          # RDB snapshots (--save "60 1") instead of AOF: atomic rename never corrupts on an ungraceful node restart
+          # (unlike appendonly with appendfsync no), and never stalls the main thread on slow disks (unlike appendfsync everysec).
+          # A graceful restart saves dump.rdb cleanly and loses nothing; a sudden node loss can cost at most the last minute of queued jobs.
+          args: [valkey-server, /etc/valkey/valkey.conf, --maxmemory, {{ $c.maxMemory | quote }}, --maxmemory-policy, volatile-lru, --save, "60 1", --appendonly, "no"]
+          env: [{name: VALKEY_PASSWORD_FILE, value: /secrets/cache-password}]
+          ports: [{name: valkey, containerPort: 6379}]
+          readinessProbe: {tcpSocket: {port: valkey}, periodSeconds: 3}
+          livenessProbe: {tcpSocket: {port: valkey}, periodSeconds: 20, failureThreshold: 6}
+          {{- include "common.resources" (dict "resources" $c.resources) | nindent 10 }}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+            - {name: secrets, mountPath: /secrets, readOnly: true}
+      volumes:
+        - {name: secrets, secret: {secretName: {{ include "netbox.cacheSecret" . }}, items: [{key: cache-password, path: cache-password}]}}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        labels: {{- include "common.labels.selector" (dict "context" $ "component" "cache") | nindent 10 }}
+      spec:
+        accessModes: [{{ .Values.persistence.cache.accessMode }}]
+        {{- with .Values.persistence.cache.storageClass }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources: {requests: {storage: {{ .Values.persistence.cache.size }}}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "cache") | nindent 4 }}
+spec:
+  ports: [{name: valkey, port: 6379, targetPort: valkey}]
+  selector: {{- include "common.labels.selector" (dict "context" $ "component" "cache") | nindent 4 }}
+{{- end }}

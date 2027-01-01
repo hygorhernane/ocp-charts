@@ -1,0 +1,9 @@
+# Tested profile: with Element Web, example people, rooms and messages.
+exposure:
+  host: matrix.example.com
+element:
+  enabled: true
+  exposure:
+    host: chat.example.com
+demo:
+  enabled: true

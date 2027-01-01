@@ -1,0 +1,85 @@
+{{- if .Values.backup.enabled }}
+{{- $v := .Values -}}{{- $full := include "common.names.fullname" . -}}{{- $cron := include "netbox.cronName" . }}
+{{- range $what := list "backup" "restore" }}
+{{- $isBackup := eq $what "backup" }}
+---
+{{- if not $isBackup }}
+# Never runs by itself: kubectl create job <name> --from=cronjob/{{ $cron }}-restore
+{{- end }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $cron }}-{{ $what }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" $what) | nindent 4 }}
+spec:
+  schedule: {{ $v.backup.schedule | quote }}
+  suspend: {{ not $isBackup }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    metadata:
+      labels: {{- include "common.labels.standard" (dict "context" $ "component" $what) | nindent 8 }}
+    spec:
+      backoffLimit: {{ ternary 2 0 $isBackup }}
+      template:
+        metadata:
+          labels: {{- include "netbox.labels" (dict "context" $ "component" $what "files" true) | nindent 12 }}
+        spec:
+          restartPolicy: Never
+          {{- include "netbox.pod" $ | nindent 10 }}
+          {{- include "netbox.affinity" $ | nindent 10 }}
+          initContainers:
+            {{- include "netbox.backupStep" (dict "context" $ "do" (ternary "clean" "fetch" $isBackup)) | nindent 12 }}
+            - name: {{ ternary "dump" "load" $isBackup }}
+              image: {{ include "netbox.dbImage" $ }}
+              imagePullPolicy: {{ $v.database.image.pullPolicy }}
+              {{- include "common.security.container" $ | nindent 14 }}
+              {{- if $isBackup }}
+              command: [bash, -ec, 'umask 007; pg_dump --format=custom --no-owner --no-privileges --file=/backup/new/database.dump; echo "database copied"']
+              {{- else }}
+              command: [bash, /scripts/load.sh]
+              {{- end }}
+              env: {{- include "netbox.dbEnv" $ | nindent 16 }}
+              resources: {{- toYaml $v.backup.resources | nindent 16 }}
+              volumeMounts:
+                - {name: scripts, mountPath: /scripts, readOnly: true}
+                - {name: backup, mountPath: /backup}
+                - {name: tmp, mountPath: /tmp}
+            {{- if not $isBackup }}
+            {{- include "netbox.backupStep" (dict "context" $ "do" "files") | nindent 12 }}
+            {{- end }}
+          containers:
+            {{- if $isBackup }}
+            {{- include "netbox.backupStep" (dict "context" $ "do" "keep") | nindent 12 }}
+            {{- else }}
+            # A backup of an older version is brought up to this one.
+            {{- include "netbox.setupStep" (dict "context" $ "restore" true) | nindent 12 }}
+            {{- end }}
+          volumes:
+            {{- include "netbox.volumes" (dict "context" $ "files" true "demo" (not $isBackup)) | nindent 12 }}
+            {{- if $v.persistence.backup.enabled }}
+            - {name: backup, persistentVolumeClaim: {claimName: {{ $full }}-backup}}
+            {{- else }}
+            - {name: backup, emptyDir: {}}
+            {{- end }}
+{{- end }}
+{{- end }}
+{{- define "netbox.backupStep" -}}
+{{- $ := .context -}}
+- name: {{ .do }}
+  {{- include "netbox.container" $ | nindent 2 }}
+  command: [python, /scripts/backup.py, {{ .do }}]
+  env:
+    {{- include "netbox.env" $ | nindent 4 }}
+    - {name: KEEP, value: {{ $.Values.backup.keep | quote }}}
+    - {name: VOLUME, value: {{ $.Values.persistence.backup.enabled | quote }}}
+    - {name: RESTORE, value: {{ $.Values.backup.restore | quote }}}
+    - {name: RESTORE_PREFIX, value: {{ $.Values.backup.restorePrefix | trimAll "/" | quote }}}
+    - {name: STOP, value: {{ include "netbox.scale" (dict "context" $ "up" false) | quote }}}
+  resources: {{- toYaml $.Values.backup.resources | nindent 4 }}
+  volumeMounts:
+    {{- include "netbox.mounts" $ | nindent 4 }}
+    - {name: backup, mountPath: /backup}
+{{- end -}}

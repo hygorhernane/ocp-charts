@@ -1,0 +1,3 @@
+# Tested profile: the smallest install, only the server.
+exposure:
+  host: matrix.example.com

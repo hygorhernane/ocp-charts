@@ -1,0 +1,134 @@
+{{- $v := .Values -}}{{- $full := include "common.names.fullname" . -}}{{- $ns := .Release.Namespace -}}{{- $cron := include "netbox.cronName" . -}}
+{{- $labels := include "common.labels.standard" (dict "context" $ "component" "metrics") -}}
+{{- $want := int (include "netbox.replicas" .) }}{{ $workers := int (include "netbox.workerReplicas" .) -}}
+{{- $mine := printf "namespace=%q,job=\"%s-metrics\"" $ns $full -}}
+{{- $pods := printf "namespace=%q,pod=~\"%s-(worker-)?[a-z0-9]+-[a-z0-9]+\",container=~\"netbox|worker\"" $ns $full -}}
+{{- if $v.monitoring.serviceMonitor.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ $full }}
+  labels:
+    {{- $labels | nindent 4 }}
+    {{- with $v.monitoring.serviceMonitor.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "metrics") | nindent 6 }}
+  podTargetLabels: [app.kubernetes.io/component]
+  endpoints:
+    - port: metrics
+      path: /metrics
+      interval: {{ $v.monitoring.serviceMonitor.interval }}
+{{- end }}
+{{- if $v.monitoring.rules.enabled }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ $full }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  groups:
+    - name: {{ $full }}
+      rules:
+        - alert: NetboxDown
+          expr: {{ printf "kube_deployment_status_replicas_available{namespace=%q,deployment=%q} < 1" $ns $full | quote }}
+          for: 3m
+          labels: {severity: critical}
+          annotations: {summary: "NetBox {{ $full }} does not answer, or cannot reach its database"}
+        {{- if gt $want 1 }}
+        - alert: NetboxFewerPods
+          expr: {{ printf "kube_deployment_status_replicas_available{namespace=%q,deployment=%q} < %d" $ns $full $want | quote }}
+          for: 10m
+          labels: {severity: warning}
+          annotations: {summary: "NetBox {{ $full }} runs with fewer than {{ $want }} web pods"}
+        {{- end }}
+        - alert: NetboxWorkerDown
+          expr: {{ printf "kube_deployment_status_replicas_available{namespace=%q,deployment=\"%s-worker\"} < %d" $ns $full $workers | quote }}
+          for: 5m
+          labels: {severity: warning}
+          annotations: {summary: "NetBox {{ $full }}: a worker is missing. Webhooks, scripts and the daily clean-up wait, or take longer"}
+        - alert: NetboxRestarts
+          expr: {{ printf "max by (pod) (increase(kube_pod_container_status_restarts_total{%s}[30m])) > 2" $pods | quote }}
+          labels: {severity: warning}
+          annotations: {summary: "NetBox {{ $full }}: {{ "{{ $labels.pod }}" }} was restarted several times in the last 30 minutes"}
+        - alert: NetboxMemoryAlmostFull
+          expr: {{ printf "max by (pod) (container_memory_working_set_bytes{%s}) / max by (pod) (kube_pod_container_resource_limits{%s,resource=\"memory\"}) > 0.9" $pods $pods | quote }}
+          for: 10m
+          labels: {severity: warning}
+          annotations: {summary: "NetBox {{ $full }}: {{ "{{ $labels.pod }}" }} uses more than 90% of its memory. When it is full, it is stopped and started again"}
+        - alert: NetboxSetupUnfinished
+          expr: {{ printf "kube_job_status_succeeded{namespace=%q,job_name=~\"%s-setup-[0-9a-f]{8}\"} < 1" $ns (include "netbox.jobName" .) | quote }}
+          for: 15m
+          labels: {severity: critical}
+          annotations: {summary: "NetBox {{ $full }}: the Job {{ "{{ $labels.job_name }}" }} is not finished after 15 minutes. Its log tells why. While it changes tables, NetBox is closed"}
+        {{- if $v.monitoring.metrics.enabled }}
+        - alert: NetboxErrors
+          expr: {{ printf "sum(rate(django_http_responses_total_by_status_total{%s,status=~\"5..\"}[5m])) / sum(rate(django_http_responses_total_by_status_total{%s}[5m])) > 0.05" $mine $mine | quote }}
+          for: 5m
+          labels: {severity: warning}
+          annotations: {summary: "NetBox {{ $full }}: more than 5% of the requests end with an error of the server"}
+        - alert: NetboxJobsWait
+          expr: {{ printf "max(netbox_queue_oldest_seconds{%s}) > 900%s" $mine (ternary (printf " or max(sum by (pod) (netbox_queue_jobs{%s})) > %d" $mine (int $v.monitoring.rules.maxWaiting)) "" (gt (int $v.monitoring.rules.maxWaiting) 0)) | quote }}
+          for: 5m
+          labels: {severity: warning}
+          annotations: {summary: "NetBox {{ $full }}: webhooks, scripts and other jobs wait{{ if gt (int $v.monitoring.rules.maxWaiting) 0 }}: more than {{ $v.monitoring.rules.maxWaiting }}, or{{ end }} for more than 15 minutes"}
+        - alert: NetboxJobsFailed
+          expr: {{ printf "sum(max by (status) (netbox_jobs{%s,status=~\"errored|failed\"})) + sum(max by (queue) (netbox_queue_failed{%s})) > 0" $mine $mine | quote }}
+          labels: {severity: warning}
+          annotations: {summary: "NetBox {{ $full }}: a script, webhook or other job failed. See Operations, Jobs and Admin, System, Background Tasks"}
+        - alert: NetboxClosed
+          expr: {{ printf "max(netbox_open{%s}) < 1" $mine | quote }}
+          for: 15m
+          labels: {severity: critical}
+          annotations: {summary: "NetBox {{ $full }} shows its closed page for 15 minutes: an update or a restore broke off, or its database or queue server is away"}
+        {{- end }}
+        {{- range $what, $x := dict "Database" (list $v.database.mode "db") "Queue" (list $v.cache.mode "cache") }}
+        {{- if eq (index $x 0) "bundled" }}
+        - alert: Netbox{{ $what }}Down
+          expr: {{ printf "kube_statefulset_status_replicas_ready{namespace=%q,statefulset=\"%s-%s\"} < 1" $ns $full (index $x 1) | quote }}
+          for: 3m
+          labels: {severity: critical}
+          annotations: {summary: "The {{ ternary "database" "queue server" (eq $what "Database") }} of NetBox {{ $full }} is not running"}
+        {{- end }}
+        {{- end }}
+        {{- range $name, $x := dict "Database" (list (eq $v.database.mode "bundled") (printf "data-%s-db-0" $full)) "Queue" (list (eq $v.cache.mode "bundled") (printf "data-%s-cache-0" $full)) "Media" (list (eq $v.media.storage "volume") (printf "%s-media" $full)) "Backup" (list (and $v.backup.enabled $v.persistence.backup.enabled) (printf "%s-backup" $full)) }}
+        {{- if index $x 0 }}
+        - alert: Netbox{{ $name }}VolumeAlmostFull
+          expr: {{ printf "kubelet_volume_stats_available_bytes{namespace=%q,persistentvolumeclaim=%q} / kubelet_volume_stats_capacity_bytes < 0.15" $ns (index $x 1) | quote }}
+          for: {{ ternary "0s" "5m" (eq $name "Backup") }}
+          labels: {severity: warning}
+          annotations: {summary: "NetBox {{ $full }}: less than 15% of the volume {{ index $x 1 }} is free"}
+        {{- end }}
+        {{- end }}
+        {{- if $v.backup.enabled }}
+        - alert: NetboxBackupFailed
+          expr: {{ printf "max by (job_name) (kube_job_status_failed{namespace=%q,job_name=~\"%s-backup-.+\"}) > 0" $ns $cron | quote }}
+          labels: {severity: warning}
+          annotations: {summary: "NetBox {{ $full }}: the backup {{ "{{ $labels.job_name }}" }} failed"}
+        - alert: NetboxBackupTooOld
+          expr: {{ printf "time() - max(kube_cronjob_status_last_successful_time{namespace=%q,cronjob=\"%s-backup\"}) > %d * 3600" $ns $cron (int $v.monitoring.rules.backupMaxAgeHours) | quote }}
+          labels: {severity: critical}
+          annotations: {summary: "NetBox {{ $full }}: the last good backup is older than {{ $v.monitoring.rules.backupMaxAgeHours }} hours"}
+        # The rule above knows no time as long as there has never been a good one.
+        - alert: NetboxBackupMissing
+          expr: {{ printf "max by (cronjob) (kube_cronjob_info{namespace=%q,cronjob=\"%s-backup\"}) unless max by (cronjob) (kube_cronjob_status_last_successful_time{namespace=%q})" $ns $cron $ns | quote }}
+          for: {{ $v.monitoring.rules.backupMaxAgeHours }}h
+          labels: {severity: critical}
+          annotations: {summary: "NetBox {{ $full }}: there has never been a good backup"}
+        {{- end }}
+{{- end }}
+{{- if $v.monitoring.dashboards.enabled }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-dashboard
+  labels:
+    {{- $labels | nindent 4 }}
+    {{- toYaml $v.monitoring.dashboards.labels | nindent 4 }}
+data:
+  {{ $full }}.json: {{ .Files.Get "files/dashboard.json" | toJson }}
+{{- end }}

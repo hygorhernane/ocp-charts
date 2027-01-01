@@ -1,0 +1,19 @@
+{{- $full := include "common.names.fullname" . -}}
+{{- range $name, $on := dict "media" (eq .Values.media.storage "volume") "backup" (and .Values.backup.enabled .Values.persistence.backup.enabled) }}
+{{- if $on }}{{ $p := index $.Values.persistence $name }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $full }}-{{ $name }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" $name) | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: [{{ $p.accessMode }}]
+  {{- with $p.storageClass }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources: {requests: {storage: {{ $p.size }}}}
+{{- end }}
+{{- end }}

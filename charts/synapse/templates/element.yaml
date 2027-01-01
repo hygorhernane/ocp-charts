@@ -1,0 +1,85 @@
+{{- if .Values.element.enabled }}
+{{- $v := .Values -}}{{- $e := $v.element -}}{{- $name := printf "%s-element" (include "common.names.fullname" .) -}}{{- $web := dict "context" $ "component" "element" -}}
+{{- $config := include "syn.element" . -}}{{- $nginx := .Files.Get "files/element.conf" | replace "@CSP@" (include "syn.csp" .) -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}
+  labels: {{- include "common.labels.standard" $web | nindent 4 }}
+data:
+  config.json: {{ $config | quote }}
+  default.conf: |
+    {{- $nginx | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels: {{- include "common.labels.standard" $web | nindent 4 }}
+spec:
+  replicas: {{ $e.replicas }}
+  strategy: {type: RollingUpdate, rollingUpdate: {maxUnavailable: 0, maxSurge: 1}}
+  selector:
+    matchLabels: {{- include "common.labels.selector" $web | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "common.labels.selector" $web | nindent 8 }}
+        {{- with $v.commonLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      annotations:
+        checksum/settings: {{ printf "%s%s" $config $nginx | sha256sum | trunc 16 | quote }}
+        {{- with $v.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- include "syn.pod" . | nindent 6 }}
+      {{- if gt (int $e.replicas) 1 }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {{- include "common.labels.selector" $web | nindent 14 }}
+      {{- end }}
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: element
+          image: {{ include "common.images.image" (dict "image" $e.image "context" $) }}
+          imagePullPolicy: {{ $e.image.pullPolicy }}
+          {{- include "common.security.container" . | nindent 10 }}
+          ports: [{name: http, containerPort: 8080}]
+          readinessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 5, timeoutSeconds: 5}
+          livenessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 20, timeoutSeconds: 10, failureThreshold: 6}
+          lifecycle: {preStop: {sleep: {seconds: 5}}}      # requests on their way still arrive
+          resources: {{- toYaml $e.resources | nindent 12 }}
+          volumeMounts:
+            - {name: config, mountPath: /etc/element, readOnly: true}
+            - {name: config, mountPath: /etc/nginx/conf.d, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - {name: config, configMap: {name: {{ $name }}}}
+        - {name: tmp, emptyDir: {}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels: {{- include "common.labels.standard" $web | nindent 4 }}
+spec:
+  ports: [{name: http, port: 8080, targetPort: http, protocol: TCP}]
+  selector: {{- include "common.labels.selector" $web | nindent 4 }}
+{{- if gt (int $e.replicas) 1 }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $name }}
+  labels: {{- include "common.labels.standard" $web | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {{- include "common.labels.selector" $web | nindent 6 }}
+{{- end }}
+{{- end }}

@@ -1,0 +1,75 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- $v := .Values }}{{ $full := include "common.names.fullname" . }}
+{{- $code := printf "{app.kubernetes.io/instance: %s, app.kubernetes.io/name: %s, netbox-code: \"true\"}" (.Release.Name | quote) (include "common.names.name" .) }}
+# Ports are numbers, not names: with a name, OpenShift 5.0's network let other ports of the pod through.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $) | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $) | nindent 6 }}
+  policyTypes: [Ingress]      # nothing may come in, except what the policies below allow
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $full }}-web
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "web") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "web") | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - ports: [{port: 8080, protocol: TCP}]
+      {{- if $v.networkPolicy.from }}
+      from:
+        {{- toYaml $v.networkPolicy.from | nindent 8 }}
+        - podSelector: {matchLabels: {{ $code }}}
+        {{- if eq (include "common.exposure.type" .) "route" }}
+        - namespaceSelector: {matchLabels: {policy-group.network.openshift.io/ingress: ""}}      # the router
+        {{- end }}
+      {{- end }}
+{{- if $v.monitoring.metrics.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $full }}-metrics
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "metrics") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "common.labels.selector" (dict "context" $) | nindent 6 }}
+      netbox-numbers: "true"
+  policyTypes: [Ingress]
+  ingress:
+    - ports: [{port: 9100, protocol: TCP}]
+      from:
+        - podSelector: {matchLabels: {{ $code }}}      # helm test
+        {{- if eq (include "common.capabilities.isOpenShift" .) "true" }}
+        - namespaceSelector: {matchLabels: {network.openshift.io/policy-group: monitoring}}      # Prometheus
+        {{- else }}
+        - namespaceSelector: {}
+          podSelector: {matchLabels: {app.kubernetes.io/name: prometheus}}
+        {{- end }}
+{{- end }}
+{{- range $what, $x := dict "database" (list "db" 5432) "cache" (list "cache" 6379) }}
+{{- if eq (index $v $what).mode "bundled" }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $full }}-{{ index $x 0 }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" $what) | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" $what) | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{podSelector: {matchLabels: {{ $code }}}}]
+      ports: [{port: {{ index $x 1 }}, protocol: TCP}]
+{{- end }}
+{{- end }}
+{{- end }}

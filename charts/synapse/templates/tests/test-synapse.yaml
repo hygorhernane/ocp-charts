@@ -1,0 +1,45 @@
+{{- $v := .Values -}}{{- $full := include "common.names.fullname" . -}}
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ $full }}-test
+  labels:
+    {{- include "common.labels.selector" (dict "context" $ "component" "test") | nindent 4 }}
+    synapse-client: "true"
+  annotations:
+    helm.sh/hook: test
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  restartPolicy: Never
+  {{- include "syn.pod" . | nindent 2 }}
+  containers:
+    - name: test
+      {{- include "syn.step" . | nindent 6 }}
+      {{- include "syn.small" . | nindent 6 }}
+      command: [python, /scripts/test.py]
+      env:
+        {{- include "syn.stepEnv" . | nindent 8 }}
+        - {name: PUBLIC_URL, value: {{ include "syn.url" . | quote }}}
+        - {name: SERVER_NAME, value: {{ include "syn.serverName" . | quote }}}
+        - {name: FEDERATION, value: {{ $v.synapse.federation.enabled | quote }}}
+        - {name: REGISTRATION, value: {{ $v.synapse.registration | quote }}}
+        - {name: OIDC, value: {{ $v.auth.oidc.enabled | quote }}}
+        - {name: OIDC_ONLY, value: {{ $v.auth.oidc.only | quote }}}
+        - {name: DEMO, value: {{ $v.demo.enabled | quote }}}
+        {{- if $v.element.enabled }}
+        - {name: ELEMENT, value: "http://{{ $full }}-element:8080"}
+        {{- end }}
+      volumeMounts:
+        - {name: scripts, mountPath: /scripts, readOnly: true}
+        - {name: secrets, mountPath: /secrets, readOnly: true}
+        - {name: tmp, mountPath: /tmp}
+  volumes:
+    - {name: scripts, configMap: {name: {{ $full }}-scripts}}
+    - {name: tmp, emptyDir: {}}
+    - name: secrets
+      projected:
+        sources:
+          - secret: {name: {{ include "syn.secret" . }}, items: [{key: admin-password, path: admin-password}]}
+          {{- if $v.demo.enabled }}
+          - secret: {name: {{ $full }}-demo}
+          {{- end }}

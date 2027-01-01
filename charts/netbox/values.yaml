@@ -1,0 +1,217 @@
+## Option names follow CONVENTIONS.md at the repository root.
+
+global:
+  imageRegistry: ""
+  imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+commonLabels: {}
+
+image:                           # also for the workers, the setup Job, backup and restore. More plugins: an image of your own (README)
+  registry: quay.io
+  repository: hygorhernane/netbox
+  tag: "4.7.8-2"
+  digest: ""                     # pin in production; wins over tag
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+size: small                      # small, medium or large: memory, and web processes per pod (1, 2, 4); explicit values win
+resources: {}                    # the web pods
+workers: 0                       # web processes per pod, each needs about 450 MB; 0: from size
+requestTimeoutSeconds: 120       # limit for one slow page or API call
+
+demo:
+  enabled: false                 # a small made-up network and a person "demo" who may edit it; only in a new installation, as closed as without it
+
+netbox:
+  ## Keys: secret-key (50 characters or more), api-token-pepper (the same), admin-password. Empty: generated and kept.
+  ## Keep a copy: API tokens from a backup only work with the same api-token-pepper. A newer pepper besides the old one: api-token-pepper-2.
+  existingSecret: ""
+  adoptDatabase: false           # true once: the database comes from a NetBox that this chart did not install
+  admin:                         # the first administrator; only for the first start
+    username: admin
+    email: admin@example.com
+  extraHosts: []                 # more names that NetBox answers to, for example its Service for programs in the cluster
+  timezone: UTC
+  language: en                   # everybody can choose another one
+  updateCheck: false             # true: asks GitHub for new versions, and loads news and the list of plugins from netbox.dev
+  smtp:                          # NetBox sends mail only about its own errors; scripts may send, too
+    enabled: false
+    host: ""
+    port: 587                    # 465: encrypted from the start; others: STARTTLS
+    tls: true
+    username: ""
+    existingSecret: ""           # key smtp-password
+    from: ""
+    errorsTo: []                 # who gets the errors
+  jsonLogs: false
+  plugins: []                    # names of the Python modules; they must be in the image
+  pluginsConfig: {}
+  config: {}                     # any setting of NetBox by its name, for example {BANNER_LOGIN: Ask the network team for an account, CHANGELOG_RETENTION: 365}
+  pythonConfig: ""               # the same as Python, for what YAML cannot say; os.environ["NAME"] reads a variable from envFrom
+  envFrom: []                    # more environment variables from your Secrets or ConfigMaps
+
+ha:
+  enabled: false                 # several web pods and two workers; needs media.storage=bucket or a volume with ReadWriteMany
+  replicas: 2
+
+worker:                          # webhooks, scripts, reports, synchronised data and the daily clean-up
+  replicas: 0                    # 0: one, with ha.enabled two
+  queues: [high, default, low]
+  resources: {}                  # empty: from size
+  terminationGracePeriodSeconds: 330      # a job may finish before its worker leaves; jobs have 300 seconds unless they say otherwise
+
+setup:                           # the Job that makes and updates the tables
+  backoffLimit: 6
+  timeoutSeconds: 7200
+  resources:
+    requests: {cpu: 100m, memory: 512Mi}
+    limits: {memory: 2Gi}
+
+auth:
+  type: local                    # local: accounts in NetBox | oidc: company sign-in | ldap: a directory
+  ## The groups below come from the sign-in service or directory. Groups that exist in NetBox with the same name get and lose their members at every sign-in.
+  oidc:
+    name: Company sign-in        # the text on the button
+    issuer: ""                   # https://keycloak.example.com/realms/main. The way back: https://<host>/oauth/complete/oidc/
+    clientId: netbox
+    existingSecret: ""           # key oidc-client-secret
+    scopes: [openid, profile, email]
+    usernameClaim: preferred_username
+    groupsClaim: groups
+    only: false                  # true: no password is accepted any more, not even the administrator's
+    allowedGroups: []            # who may come in, besides the groups below; empty: everybody whom the sign-in service lets through
+    adminGroups: []              # may do everything
+    editGroups: []               # may change the inventory: sites, racks, devices, addresses, circuits, virtual machines ... but no scripts, webhooks or accounts
+    readGroups: []               # may look at the inventory
+  ldap:
+    host: ""
+    port: 636
+    security: ssl                # ssl | starttls | none
+    bindDn: ""                   # an account that may look people up
+    existingSecret: ""           # key ldap-password
+    userBase: ""                 # ou=people,dc=example,dc=com
+    userFilter: "(&(objectClass=inetOrgPerson)(uid={0}))"
+    groupBase: ""                # ou=groups,dc=example,dc=com
+    groupFilter: "(objectClass=groupOfNames)"
+    allowedGroups: []            # the groups' short names (cn)
+    adminGroups: []
+    editGroups: []
+    readGroups: []
+
+database:
+  mode: bundled                  # bundled (one PostgreSQL pod) | external (PostgreSQL 14 or newer)
+  name: netbox
+  user: netbox
+  external:
+    host: ""
+    port: 5432
+    sslMode: verify-full         # disable | require | verify-full
+    existingSecret: ""           # key db-password
+  image:                         # also for backup and restore
+    registry: registry.access.redhat.com
+    repository: hi/postgresql
+    tag: "18"
+    digest: ""
+    pullPolicy: IfNotPresent
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {memory: 1Gi}
+
+cache:                           # Valkey: the queue of the workers, and what is asked often
+  mode: bundled                  # bundled (one pod) | external (Valkey or Redis 6.2 and newer)
+  maxMemory: 256mb
+  external:
+    host: ""
+    port: 6379
+    tls: true                    # the certificate is checked
+    username: ""
+    database: 0                  # NetBox uses this one and the next
+    existingSecret: ""           # key cache-password
+  image:
+    registry: quay.io
+    repository: hygorhernane/valkey
+    tag: "9.2.2-3"
+    digest: ""
+    pullPolicy: IfNotPresent
+  resources:
+    requests: {cpu: 20m, memory: 64Mi}
+    limits: {memory: 512Mi}
+
+media:                           # uploaded pictures and custom scripts
+  storage: volume                # volume | bucket (objectStorage)
+
+persistence:
+  media: {storageClass: "", accessMode: ReadWriteOnce, size: 5Gi}      # ReadWriteOnce keeps web pod and worker on one node; ReadWriteMany for ha.enabled
+  database: {storageClass: "", accessMode: ReadWriteOnce, size: 10Gi}
+  cache: {storageClass: "", accessMode: ReadWriteOnce, size: 1Gi}
+  backup: {enabled: true, storageClass: "", accessMode: ReadWriteOnce, size: 10Gi}      # only with backup.enabled; enabled=false: only in the bucket
+
+objectStorage:                   # a bucket (S3): for media.storage=bucket, and for a copy of every backup
+  enabled: false
+  endpoint: ""                   # empty: Amazon
+  region: us-east-1
+  bucket: ""
+  prefix: ""                     # folder; empty: <namespace>/<name>
+  existingSecret: ""
+  accessKeyKey: AWS_ACCESS_KEY_ID          # the names of the keys inside the Secret
+  secretKeyKey: AWS_SECRET_ACCESS_KEY
+
+backup:
+  enabled: false                 # database, pictures and scripts, by a schedule. Also makes the CronJob for restoring, which never runs by itself
+  schedule: "20 1 * * *"
+  keep: 14                       # older ones are deleted
+  restore: latest                # what the restore Job takes: latest, or the name of a backup such as 2027-01-31T012000Z
+  restorePrefix: ""              # take it from this folder of the bucket instead of objectStorage.prefix: the backups of another installation, only read
+  resources:
+    requests: {cpu: 50m, memory: 128Mi}
+    limits: {memory: 1Gi}
+
+## Certificate authorities of your own, besides the public ones: for database, queue, bucket, mail, sign-in, webhooks and data sources.
+trustedCA:
+  existingConfigMap: ""          # keys that end in .crt or .pem
+
+exposure:
+  type: auto                     # route on OpenShift, ingress elsewhere; or none
+  host: ""                       # required: NetBox answers only to this name
+  annotations: {}
+  tls:
+    termination: edge            # always HTTPS
+  ingress:
+    className: ""
+    tlsSecretName: ""
+
+networkPolicy:
+  enabled: true                  # only the web port is reachable; database and queue only from NetBox itself
+  from: []                       # who else may reach it inside the cluster, as in a NetworkPolicy; with an Ingress also its controller. Empty: everybody
+
+monitoring:
+  metrics:
+    enabled: false               # on port 9100, which only Prometheus reaches; never at the public address
+  serviceMonitor:
+    enabled: false
+    interval: 30s
+    labels: {}
+  rules:
+    enabled: false               # alerts: not running, no worker, restarts, errors, jobs that wait or fail, database or queue away, disk almost full, backup failed or too old
+    maxWaiting: 200              # an alert when more jobs than this wait; 0: no such alert
+    backupMaxAgeHours: 50        # an alert when the last good backup is older
+  dashboards:
+    enabled: false               # a Grafana dashboard in a ConfigMap, found by its label
+    labels: {grafana_dashboard: "1"}
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+## restricted-v2 compatible; leave the IDs empty on OpenShift. Plain Kubernetes: fsGroup: 65532.
+podSecurityContext: {}
+containerSecurityContext:
+  readOnlyRootFilesystem: true
+
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

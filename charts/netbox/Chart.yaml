@@ -1,0 +1,30 @@
+apiVersion: v2
+name: netbox
+description: NetBox, the inventory of your networks, addresses, racks and devices, with background workers, PostgreSQL and Valkey, company sign-in, several pods, backup and restore. For OpenShift and any Kubernetes.
+type: application
+version: 0.1.0
+appVersion: "4.7.8"
+kubeVersion: ">=1.29.0-0"
+home: https://github.com/hygorhernane/ocp-charts/tree/main/charts/netbox
+icon: https://raw.githubusercontent.com/hygorhernane/ocp-charts/main/charts/netbox/icon.svg
+sources:
+  - https://github.com/hygorhernane/ocp-charts/tree/main/charts/netbox
+  - https://github.com/hygorhernane/ocp-images/tree/main/apps/netbox
+  - https://github.com/netbox-community/netbox
+maintainers:
+  - name: Hygor Hernane
+    url: https://github.com/hygorhernane
+keywords: [netbox, network, ipam, dcim, inventory, addresses, racks, devices, automation, openshift]
+dependencies:
+  - name: common
+    version: 0.1.x
+    repository: file://../common
+annotations:
+  charts.openshift.io/name: NetBox
+  charts.openshift.io/provider: Hygor Hernane
+  charts.openshift.io/supportURL: https://github.com/hygorhernane/ocp-charts/issues
+  artifacthub.io/license: Apache-2.0
+  artifacthub.io/containsSecurityUpdates: "false"
+  artifacthub.io/changes: |
+    - kind: added
+      description: First version

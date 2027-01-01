@@ -1,0 +1,104 @@
+{{- $v := .Values -}}{{- $full := include "common.names.fullname" . -}}
+{{- range $part := list "web" "worker" }}
+{{- $web := eq $part "web" }}{{ $replicas := int (include (ternary "netbox.replicas" "netbox.workerReplicas" $web) $) }}{{ $name := ternary $full (printf "%s-worker" $full) $web }}
+{{- $grace := ternary (add (int $v.requestTimeoutSeconds) 30) (int $v.worker.terminationGracePeriodSeconds) $web }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" $part) | nindent 4 }}
+spec:
+  replicas: {{ $replicas }}
+  progressDeadlineSeconds: 3600      # the first start waits for the setup Job, 10 minutes or more
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxUnavailable: 0, maxSurge: 1}
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" $part) | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "netbox.labels" (dict "context" $ "component" $part "files" true) | nindent 8 }}
+        netbox-numbers: "true"
+      annotations:
+        checksum/settings: {{ include "netbox.checksum" $ }}
+        {{- with $v.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- include "netbox.pod" $ | nindent 6 }}
+      {{- include "netbox.affinity" $ | nindent 6 }}
+      {{- if gt $replicas 1 }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" $part) | nindent 14 }}
+      {{- end }}
+      terminationGracePeriodSeconds: {{ $grace }}
+      containers:
+        - name: {{ ternary "netbox" "worker" $web }}
+          {{- include "netbox.container" $ | nindent 10 }}
+          command: [python, /scripts/run.py, {{ $part }}]
+          env:
+            {{- include "netbox.env" $ | nindent 12 }}
+            {{- if $web }}
+            - {name: WORKERS, value: {{ include "netbox.workers" $ | quote }}}
+            - {name: THREADS, value: {{ ternary "4" "6" (eq $v.size "small") | quote }}}
+            {{- else }}
+            - {name: QUEUES, value: {{ join " " $v.worker.queues | quote }}}
+            {{- end }}
+            - {name: STOP_SECONDS, value: {{ sub $grace (ternary 15 10 $web) | quote }}}      # the rest is for the router, and for the end
+          ports:
+            {{- if $web }}
+            - {name: http, containerPort: 8080}
+            {{- end }}
+            - {name: status, containerPort: 8081}
+            {{- if $v.monitoring.metrics.enabled }}
+            - {name: metrics, containerPort: 9100}
+            {{- end }}
+          startupProbe: {httpGet: {path: /health, port: status}, periodSeconds: 2, timeoutSeconds: 5, failureThreshold: 60}
+          readinessProbe: {httpGet: {path: /ready, port: status}, periodSeconds: 3, timeoutSeconds: 5, failureThreshold: 2}
+          livenessProbe: {httpGet: {path: /health, port: status}, periodSeconds: 20, timeoutSeconds: 10, failureThreshold: 3}
+          resources: {{- include "netbox.resources" (dict "context" $ "part" $part) | nindent 12 }}
+          volumeMounts: {{- include "netbox.mounts" $ | nindent 12 }}
+      volumes: {{- include "netbox.volumes" (dict "context" $ "files" true) | nindent 8 }}
+{{- if gt $replicas 1 }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $name }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" $part) | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" $part) | nindent 6 }}
+{{- end }}
+{{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "web") | nindent 4 }}
+spec:
+  ports: [{name: http, port: 8080, targetPort: http}]
+  selector: {{- include "common.labels.selector" (dict "context" $ "component" "web") | nindent 4 }}
+{{- if $v.monitoring.metrics.enabled }}
+---
+# The numbers of the web pods and workers, for Prometheus.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}-metrics
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "metrics") | nindent 4 }}
+spec:
+  clusterIP: None
+  ports: [{name: metrics, port: 9100, targetPort: metrics}]
+  selector:
+    {{- include "common.labels.selector" (dict "context" $) | nindent 4 }}
+    netbox-numbers: "true"
+{{- end }}

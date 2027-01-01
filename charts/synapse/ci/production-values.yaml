@@ -1,0 +1,50 @@
+# Tested profile: own Secret, database outside, mail, company sign-in, backup to a volume and a bucket, metrics and alerts.
+size: medium
+exposure:
+  host: matrix.example.com
+synapse:
+  serverName: example.com
+  existingSecret: synapse-keys
+  jsonLogs: true
+  smtp:
+    enabled: true
+    host: smtp.example.com
+    username: synapse
+    existingSecret: synapse-smtp
+    from: chat@example.com
+  config:
+    user_directory:
+      search_all_users: true
+element:
+  enabled: true
+  replicas: 2
+  exposure:
+    host: chat.example.com
+auth:
+  oidc:
+    enabled: true
+    issuer: https://keycloak.example.com/realms/main
+    existingSecret: synapse-oidc
+database:
+  mode: external
+  external:
+    host: postgresql.example.com
+    existingSecret: synapse-db
+trustedCA:
+  existingConfigMap: company-ca
+backup:
+  enabled: true
+objectStorage:
+  enabled: true
+  endpoint: https://s3.example.com
+  bucket: backups
+  existingSecret: synapse-s3
+monitoring:
+  metrics:
+    enabled: true
+  serviceMonitor:
+    enabled: true
+  rules:
+    enabled: true
+  dashboards:
+    enabled: true

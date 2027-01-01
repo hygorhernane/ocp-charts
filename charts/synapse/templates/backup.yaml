@@ -1,0 +1,121 @@
+{{- if .Values.backup.enabled }}
+{{- $v := .Values -}}{{- $full := include "common.names.fullname" . -}}{{- $cron := include "syn.cronName" . -}}
+{{- $labels := include "common.labels.standard" (dict "context" $ "component" "backup") }}
+{{- $size := toYaml $v.backup.resources }}
+{{- $db := include "common.images.image" (dict "image" $v.database.image "context" $) }}
+{{- $dbStep := printf "image: %s\nimagePullPolicy: %s\n%s\nresources:\n%s\nenv:\n%s" $db $v.database.image.pullPolicy (include "common.security.container" .) ($size | indent 2) (include "syn.dbEnv" . | indent 2) }}
+{{- range $what := list "backup" "restore" }}
+{{- $isBackup := eq $what "backup" }}
+---
+{{- if not $isBackup }}
+# Never runs by itself: kubectl create job <name> --from=cronjob/{{ $cron }}-restore
+{{- end }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $cron }}-{{ $what }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  schedule: {{ $v.backup.schedule | quote }}
+  suspend: {{ not $isBackup }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    metadata:
+      labels: {{- $labels | nindent 8 }}
+    spec:
+      backoffLimit: {{ ternary 3 0 $isBackup }}
+      template:
+        metadata:
+          labels:
+            {{- $labels | nindent 12 }}
+            synapse-database: "true"
+            synapse-client: "true"
+        spec:
+          restartPolicy: Never
+          {{- include "syn.pod" $ | nindent 10 }}
+          {{- if $isBackup }}
+          affinity:      # on the node of Synapse, whose volume this pod reads
+            podAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - topologyKey: kubernetes.io/hostname
+                  labelSelector:
+                    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "server") | nindent 22 }}
+          {{- end }}
+          initContainers:
+            {{- include "syn.prepareStep" (dict "context" $) | nindent 12 }}
+            - name: {{ ternary "clean" "fetch" $isBackup }}
+              {{- include "syn.step" $ | nindent 14 }}
+              resources: {{- $size | nindent 16 }}
+              command: [python, /scripts/backup.py, {{ ternary "clean" "fetch" $isBackup }}]
+              env: {{- include "syn.backupEnv" $ | nindent 16 }}
+              volumeMounts: &python
+                - {name: scripts, mountPath: /scripts, readOnly: true}
+                - {name: prepared, mountPath: /prepared, readOnly: true}
+                - {name: tmp, mountPath: /tmp}
+                - {name: backup, mountPath: /backup}
+                - {name: data, mountPath: /data, readOnly: {{ $isBackup }}}
+            - name: {{ ternary "dump" "load" $isBackup }}
+              {{- $dbStep | nindent 14 }}
+              {{- if $isBackup }}
+              # Without the one-time keys: used a second time after a restore, they would make messages unreadable. The apps bring new ones.
+              command: [bash, -ec, 'mkdir /backup/new; pg_dump --format=custom --no-owner --no-privileges --exclude-table-data=e2e_one_time_keys_json --file=/backup/new/database.dump; echo "database copied"']
+              {{- else }}
+              # In one step: it either works completely or changes nothing. Everything that is in the database goes first.
+              command:
+                - bash
+                - -ec
+                - |
+                  set -o pipefail
+                  same() { [ -e /data/restore/unfinished ] || rm -f /data/restore/loading; echo "the database refused the backup: nothing was changed"; exit 1; }
+                  {
+                    echo "set client_min_messages = warning;"
+                    psql --no-psqlrc -qAtX -v ON_ERROR_STOP=1 -c "select format('drop schema %I cascade;', nspname) from pg_namespace where nspname !~ '^pg_' and nspname not in ('information_schema', 'public')"
+                    echo "drop schema public cascade; create schema public;"
+                    pg_restore --no-owner --no-privileges --file=- /backup/restore/database.dump | sed '1,50{/^SET transaction_timeout = 0;$/d}'   # PostgreSQL before 17 does not know this setting
+                  } > /backup/restore/all.sql || same
+                  psql --quiet --no-psqlrc --single-transaction --set=ON_ERROR_STOP=1 --file=/backup/restore/all.sql > /dev/null || same
+                  echo "the database is back: $(psql --no-psqlrc -AtXc 'select count(*) from users') people, $(psql --no-psqlrc -AtXc 'select count(*) from events') events"
+              {{- end }}
+              volumeMounts:
+                - {name: backup, mountPath: /backup}
+                - {name: prepared, mountPath: /prepared, readOnly: true}
+                - {name: tmp, mountPath: /tmp}
+                {{- if not $isBackup }}
+                - {name: data, mountPath: /data}
+                {{- end }}
+          containers:
+            - name: {{ ternary "keep" "place" $isBackup }}
+              {{- include "syn.step" $ | nindent 14 }}
+              resources: {{- $size | nindent 16 }}
+              command: [python, /scripts/backup.py, {{ ternary "keep" "place" $isBackup }}]
+              env: {{- include "syn.backupEnv" $ | nindent 16 }}
+              volumeMounts: *python
+          volumes:
+            {{- include "syn.volumes" $ | nindent 12 }}
+            - {name: data, persistentVolumeClaim: {claimName: data-{{ $full }}-0}}
+            {{- if $v.persistence.backup.enabled }}
+            - {name: backup, persistentVolumeClaim: {claimName: {{ $full }}-backup}}
+            {{- else }}
+            - {name: backup, emptyDir: {}}
+            {{- end }}
+{{- end }}
+{{- if $v.persistence.backup.enabled }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $full }}-backup
+  labels: {{- $labels | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: [{{ $v.persistence.backup.accessMode }}]
+  {{- with $v.persistence.backup.storageClass }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources: {requests: {storage: {{ $v.persistence.backup.size }}}}
+{{- end }}
+{{- end }}

@@ -158,6 +158,12 @@
 | `workers.replicas`, `workers.stopMinutes`, `workers.autoscaling.*` | How many workers, how long one may finish its work before it leaves, more of them under load |
 | `auth.groups`, `auth.oidc.adminUsers` | Groups of accounts for the rules; who administrates, by name, when the sign-in gives no groups |
 | `access.catalogs`, `access.rules` | Who may use what; `rules` in the program's own form |
+| `synapse.serverName`, `synapse.registration`, `synapse.federation.*` | The name that is part of every address and can never change; who may make an account (`none` by default); which other Matrix servers it talks with (Synapse) |
+| `synapse.push.*`, `synapse.urlPreviews.*`, `synapse.turn.*`, `element.*` | Waking up phones, small pictures of links, calls through a TURN server, and the page to chat in a browser |
+| `backup.restoreIncomplete` | Also restore a backup that lost some files |
+| `backup.restorePrefix` | Read the backups of another installation from the bucket, and still write to its own folder |
+| `netbox.plugins`, `netbox.pluginsConfig`, `netbox.pythonConfig`, `netbox.extraHosts`, `netbox.updateCheck` | Plugins that are in the image and their settings; settings that YAML cannot say; more names it answers to; asking for new versions, off by default (NetBox) |
+| `worker.replicas`, `worker.queues`, `media.storage` | Workers for webhooks and scripts; uploaded files on a volume or in the bucket |
 | `spill.enabled/size` | Disk for work that does not fit into memory |
 | `faultTolerance.enabled/policy` | Work survives the loss of a worker, with a bucket for what is half done |
 | `trino.environment/config/files/logLevels` | The program's own settings |

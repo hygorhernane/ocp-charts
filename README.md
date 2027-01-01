@@ -63,6 +63,8 @@ Base Images.
 | [vaultwarden](charts/vaultwarden) | Vaultwarden 1.38, a password safe for teams that works with the Bitwarden apps, nobody can sign up alone, with backup and restore | 0.1.0 |
 | [zitadel](charts/zitadel) | ZITADEL 4.23, one sign-in for all applications (OpenID Connect, SAML, passkeys), several pods, a guard for its master key, backup and restore | 0.1.0 |
 | [trino](charts/trino) | Trino 484, SQL questions across databases and data lakes, with sign-in, rights and workers that follow the load | 0.1.0 |
+| [synapse](charts/synapse) | Synapse 1.167, a Matrix chat server for an organisation, with Element Web, company sign-in, closed to strangers, backup and restore | 0.1.0 |
+| [netbox](charts/netbox) | NetBox 4.7, the record of networks, addresses and racks, with workers, company sign-in or a directory, several pods, backup and restore | 0.1.0 |
 
 Coming next: openDesk. See the [roadmap](https://github.com/hygorhernane/ocp-charts/issues).
 

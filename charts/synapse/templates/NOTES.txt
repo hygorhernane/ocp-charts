@@ -1,0 +1,47 @@
+{{- $v := .Values -}}{{- $ns := .Release.Namespace -}}{{- $full := include "common.names.fullname" . -}}
+Synapse {{ .Chart.AppVersion }} is being installed in namespace {{ $ns }}.
+
+Server:    {{ include "syn.url" . }}   (type this into your app)
+{{- if $v.element.enabled }}
+Web page:  https://{{ $v.element.exposure.host }}
+{{- end }}
+Addresses: @name:{{ include "syn.serverName" . }}
+{{- if not $v.auth.oidc.only }}
+Sign in:   {{ $v.synapse.admin.username }}, with the password of the first start:
+           kubectl -n {{ $ns }} get secret {{ include "syn.secret" . }} -o jsonpath='{.data.admin-password}' | base64 -d
+{{- end }}
+{{- if $v.demo.enabled }}
+Demo:      demo (also ana and bruno), password:
+           kubectl -n {{ $ns }} get secret {{ $full }}-demo -o jsonpath='{.data.demo-password}' | base64 -d
+           The example people are only made in a new installation. This is not for production.
+{{- end }}
+{{- if not $v.auth.oidc.only }}
+Add people: kubectl -n {{ $ns }} exec -it {{ $full }}-0 -c synapse -- python /scripts/people.py add ana --name "Ana Costa"
+{{- end }}
+Check:     helm test {{ .Release.Name }} -n {{ $ns }}
+
+=======================  KEEP THE SIGNING KEY  ========================
+The key signing-key in the Secret {{ include "syn.secret" . }} is the identity of this
+server. Backups do not contain it, and cannot be restored without it.
+Put a copy of the Secret in a safe place now, outside this cluster:
+  kubectl -n {{ $ns }} get secret {{ include "syn.secret" . }} -o yaml
+=======================================================================
+{{ if eq $v.synapse.registration "all" }}
+synapse.registration=all: everybody with a mail address can make an account.
+{{- end }}
+{{- if and $v.synapse.federation.enabled (not $v.synapse.federation.allowedDomains) }}
+synapse.federation is open to every Matrix server in the world. Name your partners in synapse.federation.allowedDomains to close it.
+{{- end }}
+{{- if and $v.synapse.federation.enabled (ne (include "syn.serverName" .) $v.exposure.host) }}
+Other servers look for this one at https://{{ include "syn.serverName" . }}/.well-known/matrix/server. Your web site there must answer:
+  {"m.server": "{{ $v.exposure.host }}:443"}
+{{- end }}
+{{- if not $v.synapse.push.enabled }}
+Phones are not woken up for new messages: synapse.push is off, because that goes through the servers of the app's maker.
+{{- end }}
+{{- if not $v.synapse.smtp.enabled }}
+No mail server is set: nobody can get a new password by mail. Set synapse.smtp.
+{{- end }}
+{{- if not $v.backup.enabled }}
+There are no backups: set backup.enabled.
+{{- end }}

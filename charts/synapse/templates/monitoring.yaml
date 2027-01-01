@@ -1,0 +1,110 @@
+{{- $v := .Values -}}{{- $full := include "common.names.fullname" . -}}{{- $ns := .Release.Namespace -}}{{- $cron := include "syn.cronName" . -}}
+{{- $labels := include "common.labels.standard" (dict "context" $ "component" "server") -}}
+{{- if $v.monitoring.serviceMonitor.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ $full }}
+  labels:
+    {{- $labels | nindent 4 }}
+    {{- with $v.monitoring.serviceMonitor.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  selector:
+    matchLabels: {{- include "common.labels.selector" (dict "context" $ "component" "metrics") | nindent 6 }}
+  endpoints:
+    - port: metrics
+      path: /_synapse/metrics
+      interval: {{ $v.monitoring.serviceMonitor.interval }}
+{{- end }}
+{{- if $v.monitoring.rules.enabled }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ $full }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  groups:
+    - name: {{ $full }}
+      rules:
+        - alert: SynapseDown
+          expr: {{ printf "kube_statefulset_status_replicas_ready{namespace=%q,statefulset=%q} < 1" $ns $full | quote }}
+          for: 3m
+          labels: {severity: critical}
+          annotations: {summary: "Synapse {{ $full }} does not answer. Nobody can read or send messages"}
+        - alert: SynapseRestarts
+          expr: {{ printf "increase(kube_pod_container_status_restarts_total{namespace=%q,pod=\"%s-0\",container=\"synapse\"}[30m]) > 2" $ns $full | quote }}
+          labels: {severity: warning}
+          annotations: {summary: "Synapse {{ $full }} was restarted several times in the last 30 minutes"}
+        - alert: SynapseMemoryAlmostFull
+          expr: {{ printf "max by (pod) (container_memory_working_set_bytes{namespace=%q,pod=\"%s-0\",container=\"synapse\"}) / max by (pod) (kube_pod_container_resource_limits{namespace=%q,pod=\"%s-0\",container=\"synapse\",resource=\"memory\"}) > 0.9" $ns $full $ns $full | quote }}
+          for: 10m
+          labels: {severity: warning}
+          annotations: {summary: "Synapse {{ $full }} uses more than 90% of its memory. When it is full, it is stopped and started again"}
+        # The Job that makes the first administrator and the demo.
+        - alert: SynapseSetupUnfinished
+          expr: {{ printf "kube_job_status_succeeded{namespace=%q,job_name=~\"%s-setup-[0-9a-f]{8}\"} < 1" $ns ($full | trunc 46 | trimSuffix "-") | quote }}
+          for: 15m
+          labels: {severity: warning}
+          annotations: {summary: "Synapse {{ $full }}: the Job {{ "{{ $labels.job_name }}" }} is not finished after 15 minutes. Its log tells why"}
+        {{- if $v.monitoring.metrics.enabled }}
+        - alert: SynapseErrors
+          expr: {{ printf "sum(rate(synapse_http_server_responses_total{namespace=%q,service=\"%s-metrics\",code=~\"5..\"}[5m])) / sum(rate(synapse_http_server_responses_total{namespace=%q,service=\"%s-metrics\"}[5m])) > 0.05" $ns $full $ns $full | quote }}
+          for: 5m
+          labels: {severity: warning}
+          annotations: {summary: "Synapse {{ $full }}: more than 5% of the requests end with an error of the server"}
+        {{- end }}
+        {{- if $v.monitoring.serviceMonitor.enabled }}
+        - alert: SynapseNumbersMissing
+          expr: {{ printf "absent(up{namespace=%q,service=\"%s-metrics\"} == 1)" $ns $full | quote }}
+          for: 15m
+          labels: {severity: warning}
+          annotations: {summary: "Synapse {{ $full }} gives no numbers, so the alert for errors is blind"}
+        {{- end }}
+        {{- if eq $v.database.mode "bundled" }}
+        - alert: SynapseDatabaseDown
+          expr: {{ printf "kube_statefulset_status_replicas_ready{namespace=%q,statefulset=\"%s-db\"} < 1" $ns $full | quote }}
+          for: 3m
+          labels: {severity: critical}
+          annotations: {summary: "The database of Synapse {{ $full }} is not running"}
+        {{- end }}
+        {{- range $name, $x := dict "Media" (list true (printf "data-%s-0" $full)) "Database" (list (eq $v.database.mode "bundled") (printf "data-%s-db-0" $full)) "Backup" (list (and $v.backup.enabled $v.persistence.backup.enabled) (printf "%s-backup" $full)) }}
+        {{- if index $x 0 }}
+        - alert: Synapse{{ $name }}VolumeAlmostFull
+          expr: {{ printf "kubelet_volume_stats_available_bytes{namespace=%q,persistentvolumeclaim=%q} / kubelet_volume_stats_capacity_bytes < 0.15" $ns (index $x 1) | quote }}
+          for: {{ ternary "0s" "5m" (eq $name "Backup") }}
+          labels: {severity: warning}
+          annotations: {summary: "Synapse {{ $full }}: less than 15% of the volume {{ index $x 1 }} is free"}
+        {{- end }}
+        {{- end }}
+        {{- if $v.backup.enabled }}
+        - alert: SynapseBackupFailed
+          expr: {{ printf "max by (job_name) (kube_job_status_failed{namespace=%q,job_name=~\"%s-backup-.+\"}) > 0" $ns $cron | quote }}
+          labels: {severity: warning}
+          annotations: {summary: "Synapse {{ $full }}: the backup {{ "{{ $labels.job_name }}" }} failed"}
+        - alert: SynapseBackupTooOld
+          expr: {{ printf "time() - max(kube_cronjob_status_last_successful_time{namespace=%q,cronjob=\"%s-backup\"}) > %d * 3600" $ns $cron (int $v.monitoring.rules.backupMaxAgeHours) | quote }}
+          labels: {severity: critical}
+          annotations: {summary: "Synapse {{ $full }}: the last good backup is older than {{ $v.monitoring.rules.backupMaxAgeHours }} hours"}
+        # The rule above knows no time as long as there has never been a good one.
+        - alert: SynapseBackupMissing
+          expr: {{ printf "max by (cronjob) (kube_cronjob_info{namespace=%q,cronjob=\"%s-backup\"}) unless max by (cronjob) (kube_cronjob_status_last_successful_time{namespace=%q})" $ns $cron $ns | quote }}
+          for: {{ $v.monitoring.rules.backupMaxAgeHours }}h
+          labels: {severity: critical}
+          annotations: {summary: "Synapse {{ $full }}: there has never been a good backup"}
+        {{- end }}
+{{- end }}
+{{- if $v.monitoring.dashboards.enabled }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-dashboard
+  labels:
+    {{- $labels | nindent 4 }}
+    {{- toYaml $v.monitoring.dashboards.labels | nindent 4 }}
+data:
+  {{ $full }}.json: {{ .Files.Get "files/dashboard.json" | toJson }}
+{{- end }}

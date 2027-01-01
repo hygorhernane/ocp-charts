@@ -1,0 +1,89 @@
+{{- $v := .Values -}}{{- $full := include "common.names.fullname" . -}}{{- $x := $v.exposure -}}{{- $type := include "common.exposure.type" . -}}
+{{- /* Only these paths come from outside. The administrator's interface, /_synapse/admin, is not one of them. */ -}}
+{{- $paths := dict "" "/_matrix" "-client" "/_synapse/client" "-wellknown" "/.well-known/matrix" -}}
+{{- if eq $type "route" }}
+{{- range $end, $path := $paths }}
+---
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: {{ $full }}{{ $end }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "server") | nindent 4 }}
+  # timeout: apps wait up to 30 seconds for the next message, and big files take a while. set-forwarded-headers=replace: with OpenShift's usual
+  # "append", a visitor could invent an address and get around the limits for guessing passwords.
+  annotations: {{- toYaml (merge (deepCopy $x.annotations) (dict "haproxy.router.openshift.io/timeout" "10m" "haproxy.router.openshift.io/set-forwarded-headers" "replace" "haproxy.router.openshift.io/hsts_header" "max-age=31536000")) | nindent 4 }}
+spec:
+  host: {{ $x.host }}
+  path: {{ $path }}
+  to: {kind: Service, name: {{ $full }}}
+  port: {targetPort: http}
+  tls: {termination: {{ $x.tls.termination }}, insecureEdgeTerminationPolicy: Redirect}
+{{- end }}
+{{- if $v.element.enabled }}
+---
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: {{ $full }}-element
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "element") | nindent 4 }}
+  annotations: {{- toYaml (merge (deepCopy $v.element.exposure.annotations) (dict "haproxy.router.openshift.io/hsts_header" "max-age=31536000")) | nindent 4 }}
+spec:
+  host: {{ $v.element.exposure.host }}
+  to: {kind: Service, name: {{ $full }}-element}
+  port: {targetPort: http}
+  tls: {termination: {{ $x.tls.termination }}, insecureEdgeTerminationPolicy: Redirect}
+{{- end }}
+{{- else if eq $type "ingress" }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "server") | nindent 4 }}
+  # Only ingress-nginx reads this one; without it, it refuses files of more than 1 MB.
+  annotations: {{- toYaml (merge (deepCopy $x.annotations) (dict "nginx.ingress.kubernetes.io/proxy-body-size" (lower $v.uploadMaxSize))) | nindent 4 }}
+spec:
+  {{- with $x.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  tls:
+    - hosts: [{{ $x.host | quote }}]
+      {{- with $x.ingress.tlsSecretName }}
+      secretName: {{ . }}
+      {{- end }}
+  rules:
+    - host: {{ $x.host | quote }}
+      http:
+        paths:
+          {{- range $end, $path := $paths }}
+          - path: {{ $path }}
+            pathType: Prefix
+            backend: {service: {name: {{ $full }}, port: {name: http}}}
+          {{- end }}
+{{- if $v.element.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $full }}-element
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "element") | nindent 4 }}
+  {{- with $v.element.exposure.annotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with $x.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  tls:
+    - hosts: [{{ $v.element.exposure.host | quote }}]
+      {{- with $v.element.exposure.ingress.tlsSecretName }}
+      secretName: {{ . }}
+      {{- end }}
+  rules:
+    - host: {{ $v.element.exposure.host | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend: {service: {name: {{ $full }}-element, port: {name: http}}}
+{{- end }}
+{{- end }}

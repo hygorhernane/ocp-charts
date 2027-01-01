@@ -1,0 +1,20 @@
+{{- /* The name carries a hash of everything the Job runs with: a change makes a new Job, no change keeps it. */ -}}
+{{- $s := .Values.setup -}}
+{{- $spec := printf "%s\n%s" (include "netbox.setupStep" (dict "context" $)) (include "netbox.volumes" (dict "context" $ "demo" true)) -}}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "netbox.jobName" . }}-setup-{{ printf "%s%s%v%v" $spec (include "netbox.checksum" .) $s.backoffLimit $s.timeoutSeconds | sha256sum | trunc 8 }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "setup") | nindent 4 }}
+spec:
+  backoffLimit: {{ $s.backoffLimit }}
+  activeDeadlineSeconds: {{ $s.timeoutSeconds }}
+  template:
+    metadata:
+      labels: {{- include "netbox.labels" (dict "context" $ "component" "setup") | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      {{- include "netbox.pod" . | nindent 6 }}
+      containers:
+        {{- include "netbox.setupStep" (dict "context" $) | nindent 8 }}
+      volumes: {{- include "netbox.volumes" (dict "context" $ "demo" true) | nindent 8 }}

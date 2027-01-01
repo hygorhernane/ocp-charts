@@ -1,0 +1,5 @@
+# Tested profile: with a made-up network and a person who may edit it.
+exposure:
+  host: netbox.example.com
+demo:
+  enabled: true

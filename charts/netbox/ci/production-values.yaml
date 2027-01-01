@@ -1,0 +1,58 @@
+# Tested profile: own Secrets, two web pods and two workers, company sign-in, PostgreSQL and Valkey outside, files in a bucket, backup, metrics and alerts.
+size: medium
+exposure:
+  host: netbox.example.com
+netbox:
+  existingSecret: netbox-keys
+  timezone: Europe/Berlin
+  jsonLogs: true
+  smtp:
+    enabled: true
+    host: smtp.example.com
+    username: netbox
+    existingSecret: netbox-smtp
+    from: netbox@example.com
+    errorsTo: [network-team@example.com]
+  config:
+    CHANGELOG_RETENTION: 365
+ha:
+  enabled: true
+auth:
+  type: oidc
+  oidc:
+    issuer: https://keycloak.example.com/realms/main
+    existingSecret: netbox-oidc
+    allowedGroups: [network-readers]
+    adminGroups: [network-admins]
+    editGroups: [network-team]
+    readGroups: [network-readers]
+database:
+  mode: external
+  external:
+    host: postgresql.example.com
+    existingSecret: netbox-db
+cache:
+  mode: external
+  external:
+    host: valkey.example.com
+    existingSecret: netbox-cache
+media:
+  storage: bucket
+objectStorage:
+  enabled: true
+  endpoint: https://s3.example.com
+  bucket: netbox
+  existingSecret: netbox-s3
+trustedCA:
+  existingConfigMap: company-ca
+backup:
+  enabled: true
+monitoring:
+  metrics:
+    enabled: true
+  serviceMonitor:
+    enabled: true
+  rules:
+    enabled: true
+  dashboards:
+    enabled: true

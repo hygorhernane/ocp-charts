@@ -1,0 +1,94 @@
+{{- $v := .Values -}}{{- $full := include "common.names.fullname" . -}}{{- $server := dict "context" $ "component" "server" -}}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" $server | nindent 4 }}
+spec:
+  # Always one: a second Synapse on the same database would give the same number to two messages.
+  replicas: 1
+  podManagementPolicy: Parallel      # so that a corrected setting also replaces a pod that never became ready
+  serviceName: {{ $full }}
+  selector:
+    matchLabels: {{- include "common.labels.selector" $server | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "common.labels.selector" $server | nindent 8 }}
+        synapse-database: "true"
+        {{- with $v.commonLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      annotations:
+        checksum/settings: {{ printf "%s%s%s" (include "syn.homeserver" .) (include "syn.log" .) (.Files.Get "files/scripts/prepare.py") | sha256sum | trunc 16 | quote }}
+        {{- with $v.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- include "syn.pod" . | nindent 6 }}
+      {{- with $v.affinity }}
+      affinity: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      terminationGracePeriodSeconds: 60
+      initContainers:
+        # Puts the settings together, and stops here if name or signing key are not the ones of the database.
+        {{- include "syn.prepareStep" (dict "context" . "data" true) | nindent 8 }}
+      containers:
+        - name: synapse
+          {{- include "syn.step" . | nindent 10 }}
+          command: [python, -m, synapse.app.homeserver, --config-path, /prepared/homeserver.yaml]
+          env:
+            {{- include "syn.stepEnv" . | nindent 12 }}
+            - {name: MALLOC_ARENA_MAX, value: "2"}      # otherwise memory grows with the processors of the node
+            {{- if $v.trustedCA.existingConfigMap }}
+            - {name: SSL_CERT_FILE, value: /prepared/ca.pem}
+            {{- end }}
+          ports:
+            - {name: http, containerPort: 8008}
+            {{- if $v.monitoring.metrics.enabled }}
+            - {name: metrics, containerPort: 9000}
+            {{- end }}
+          # Up to one hour: a new version may first have to rebuild tables, and must not be stopped in between.
+          startupProbe: {httpGet: {path: /health, port: http}, periodSeconds: 2, timeoutSeconds: 5, failureThreshold: 1800}
+          readinessProbe: {httpGet: {path: /health, port: http}, periodSeconds: 5, timeoutSeconds: 5}
+          # Does not ask the database: while that is away, a restart would not help.
+          livenessProbe: {httpGet: {path: /health, port: http}, periodSeconds: 20, timeoutSeconds: 10, failureThreshold: 6}
+          resources: {{- include "syn.resources" . | nindent 12 }}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+            - {name: tmp, mountPath: /tmp}
+            - {name: config, mountPath: /config, readOnly: true}
+            - {name: prepared, mountPath: /prepared, readOnly: true}
+            - {name: scripts, mountPath: /scripts, readOnly: true}
+            - {name: secrets, mountPath: /secrets, readOnly: true}
+      volumes: {{- include "syn.volumes" . | nindent 8 }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        labels: {{- include "common.labels.selector" $server | nindent 10 }}
+      spec:
+        accessModes: [{{ $v.persistence.media.accessMode }}]
+        {{- with $v.persistence.media.storageClass }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources: {requests: {storage: {{ $v.persistence.media.size }}}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}
+  labels: {{- include "common.labels.standard" $server | nindent 4 }}
+spec:
+  ports: [{name: http, port: 8008, targetPort: http, protocol: TCP}]
+  selector: {{- include "common.labels.selector" $server | nindent 4 }}
+{{- if $v.monitoring.metrics.enabled }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}-metrics
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "metrics") | nindent 4 }}
+spec:
+  ports: [{name: metrics, port: 9000, targetPort: metrics, protocol: TCP}]
+  selector: {{- include "common.labels.selector" $server | nindent 4 }}
+{{- end }}

@@ -1,0 +1,32 @@
+{{- $full := include "common.names.fullname" . -}}
+NetBox {{ .Chart.AppVersion }} is being installed in namespace {{ .Release.Namespace }}. The first start takes about three minutes.
+
+Address:   https://{{ .Values.exposure.host }}
+{{- if and (eq .Values.auth.type "oidc") .Values.auth.oidc.only }}
+Sign in:   {{ .Values.auth.oidc.name }}; no passwords. Administrators: {{ join ", " .Values.auth.oidc.adminGroups }}
+{{- else }}
+Sign in:   {{ .Values.netbox.admin.username }}, password:
+           kubectl -n {{ .Release.Namespace }} get secret {{ include "netbox.secret" . }} -o jsonpath='{.data.admin-password}' | base64 -d
+{{- end }}
+{{- if .Values.demo.enabled }}
+Demo:      demo, who may edit the made-up network, password:
+           kubectl -n {{ .Release.Namespace }} get secret {{ $full }}-demo -o jsonpath='{.data.demo-password}' | base64 -d
+           Look at Racks > Elevations, at the trace of a cable of har-acc-1, and at Render Config of a switch. Not for production.
+{{- end }}
+Progress:  kubectl -n {{ .Release.Namespace }} logs -f -l app.kubernetes.io/instance={{ .Release.Name }},app.kubernetes.io/component=setup
+Check:     helm test {{ .Release.Name }} -n {{ .Release.Namespace }}
+{{ if not .Values.netbox.existingSecret }}
+Keep a copy of the Secret {{ $full }} outside the cluster: without its api-token-pepper, the API tokens in a backup do not work.
+{{- end }}
+{{- if eq .Values.auth.type "oidc" }}
+The sign-in service must know this way back: https://{{ .Values.exposure.host }}/oauth/complete/oidc/
+{{- end }}
+{{- if and (eq .Values.auth.type "ldap") (eq .Values.auth.ldap.security "none") }}
+auth.ldap.security is none: the passwords of your people travel to the directory without encryption.
+{{- end }}
+{{- if .Values.netbox.updateCheck }}
+netbox.updateCheck is on: NetBox asks github.com and netbox.dev for news.
+{{- end }}
+{{- if not .Values.backup.enabled }}
+There are no backups: set backup.enabled.
+{{- end }}

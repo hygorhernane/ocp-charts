@@ -1,0 +1,193 @@
+## Option names follow CONVENTIONS.md at the repository root.
+
+global:
+  imageRegistry: ""
+  imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+commonLabels: {}
+
+image:                           # also for the setup, backup and restore steps and helm test
+  registry: quay.io
+  repository: hygorhernane/synapse
+  tag: "1.167.1-3"
+  digest: ""                     # pin in production; wins over tag
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+size: small                      # small (some dozens of people), medium (some hundreds) or large; explicit resources win
+resources: {}
+
+demo:
+  enabled: false                 # three people, rooms and messages. Only in a NEW installation; as closed as without it
+
+synapse:
+  ## The part after the colon in every address: @ana:example.com. IT CAN NEVER BE CHANGED. Empty: exposure.host.
+  serverName: ""
+  ## Keys: signing-key (the identity of this server, KEEP A COPY), registration-shared-secret, macaroon-secret-key, form-secret, admin-password.
+  ## Empty: generated and kept.
+  existingSecret: ""
+  adoptDatabase: false           # true once: the database comes from a Synapse that this chart did not install, or the signing key was changed on purpose
+  admin:
+    username: admin              # the first administrator; only for the first start
+  ## Who may make an account: none, invite (with a code from an administrator), all (everybody with a mail address, which must be confirmed; needs smtp)
+  registration: none
+  federation:                    # talking with people on other Matrix servers
+    enabled: false
+    allowedDomains: []           # [partner.example.org]: only these servers. Empty: every server
+    allowedNetworks: []          # [10.20.0.0/16]: partners with private addresses. Synapse never connects to any other private address
+    trustedKeyServers: []        # servers that are asked for the keys of others, such as matrix.org. Empty: each server is asked itself
+  push:                          # wakes up phones. It goes through the maker of the app (matrix.org for Element), who learns who gets a message and when
+    enabled: false
+    content: false               # true: also the text of messages that are not encrypted
+  urlPreviews:                   # the server opens links that people send, to show a small picture
+    enabled: false
+    blockedNetworks: []          # besides all private addresses: networks of yours with public addresses, for example [203.0.113.0/24]
+  turn:                          # calls between two people. They need a TURN server, which this chart does not bring
+    uris: []                     # ["turns:turn.example.com:5349?transport=tcp"]; empty: Element Web shows no call buttons
+    existingSecret: ""           # key turn-secret: the shared secret of the TURN server
+  smtp:
+    enabled: false               # needed for forgotten passwords
+    host: ""
+    port: 587                    # 465: encrypted from the start; others: STARTTLS
+    tls: true
+    username: ""
+    existingSecret: ""           # key smtp-password
+    from: ""
+    fromName: Chat
+  logLevel: info                 # error | warn | info | debug
+  jsonLogs: false
+  config: {}                     # any setting of Synapse by its own name (homeserver.yaml), for example {retention: {enabled: true}}
+  variables:
+    existingSecret: ""           # $(NAME) in synapse.config becomes the key NAME of this Secret
+
+element:                         # Element Web, the page to chat in a browser
+  enabled: false
+  image:
+    registry: quay.io
+    repository: hygorhernane/element-web
+    tag: "1.12.38-3"
+    digest: ""
+    pullPolicy: IfNotPresent
+  replicas: 1
+  brand: Element                 # the name shown in the page
+  exposure:
+    host: ""                     # required: a name of its own, for safety not the one of the server
+    annotations: {}
+    ingress:
+      tlsSecretName: ""
+  config: {}                     # any setting of Element Web by its own name (config.json)
+  allowedOrigins: []             # other addresses that the page may load from, for example ["https://meet.example.com"]
+  resources:
+    requests: {cpu: 10m, memory: 16Mi}
+    limits: {memory: 128Mi}
+
+auth:
+  oidc:                          # company sign-in
+    enabled: false
+    issuer: ""                   # https://keycloak.example.com/realms/main
+    clientId: synapse
+    existingSecret: ""           # key oidc-client-secret
+    displayName: Company sign-in # the text on the button
+    scopes: [openid, profile, email]
+    usernameClaim: preferred_username        # becomes the address, forever; must be a name that people cannot change themselves
+    groupsClaim: groups                      # some sign-in services send it only with "groups" in scopes
+    allowedGroups: []            # only members of one of these groups; empty: everybody whom the sign-in service lets through
+    registration: true           # false: only people who have an account here already
+    linkAccounts: false          # true: a person takes over the local account with the same name. Only if nobody can choose their name at the sign-in service
+    only: false                  # true: no passwords of Synapse any more, not even for the administrator
+
+database:
+  mode: bundled                  # bundled (one PostgreSQL pod) | external
+  name: synapse
+  user: synapse
+  external:                      # must be made with: createdb --encoding=UTF8 --locale=C --template=template0 --owner=synapse synapse
+    host: ""
+    port: 5432
+    sslMode: verify-full         # disable | prefer | require | verify-full
+    existingSecret: ""           # key db-password
+  image:                         # also for backup and restore
+    registry: registry.access.redhat.com
+    repository: hi/postgresql
+    tag: "18"
+    digest: ""
+    pullPolicy: IfNotPresent
+  resources:
+    requests: {cpu: 100m, memory: 192Mi}
+    limits: {memory: 1Gi}
+
+persistence:
+  media: {storageClass: "", accessMode: ReadWriteOnce, size: 20Gi}         # pictures and files that people send
+  database: {storageClass: "", accessMode: ReadWriteOnce, size: 10Gi}
+  backup: {enabled: true, storageClass: "", accessMode: ReadWriteOnce, size: 40Gi}      # only with backup.enabled; enabled=false: only in the bucket
+
+uploadMaxSize: 50M               # the largest file somebody may send
+
+backup:
+  enabled: false                 # database and media, by a schedule. Also makes the CronJob for restoring, which never runs by itself
+  schedule: "20 1 * * *"
+  keep: 14                       # older ones are deleted
+  restore: latest                # what the restore Job takes: latest, or the name of a backup such as 2027-01-31T012000Z
+  restoreIncomplete: false       # true: also when media files are missing or damaged in the backup. The restore Job says which
+  resources:
+    requests: {cpu: 50m, memory: 96Mi}
+    limits: {memory: 512Mi}
+
+objectStorage:                   # a copy of every backup in a bucket (S3)
+  enabled: false
+  endpoint: ""                   # empty: Amazon
+  region: us-east-1
+  bucket: ""
+  prefix: ""                     # folder; empty: <namespace>/<name>
+  existingSecret: ""
+  accessKeyKey: AWS_ACCESS_KEY_ID          # the names of the keys inside the Secret
+  secretKeyKey: AWS_SECRET_ACCESS_KEY
+
+## Certificate authorities of your own, besides the public ones: for mail, sign-in service, database, bucket and other Matrix servers.
+trustedCA:
+  existingConfigMap: ""          # keys that end in .crt or .pem
+
+exposure:
+  type: auto                     # route on OpenShift, ingress elsewhere; or none
+  host: ""                       # required: the public name of the server, which the apps connect to
+  annotations: {}
+  tls:
+    termination: edge            # always HTTPS
+  ingress:
+    className: ""
+    tlsSecretName: ""
+
+networkPolicy:
+  enabled: true                  # only what is needed is open; the database only for Synapse and its backup
+  from: []                       # who else may reach Synapse and Element Web inside the cluster, as in a NetworkPolicy. Empty: on OpenShift
+                                 # only the router; elsewhere everybody, because the chart does not know your ingress controller
+
+monitoring:
+  metrics:
+    enabled: false               # on a port of its own, never on the public address
+  serviceMonitor:
+    enabled: false
+    interval: 30s
+    labels: {}
+  rules:
+    enabled: false               # alerts: not running, restarts, errors, database away, disks almost full, backup failed or too old
+    backupMaxAgeHours: 50        # an alert when the last good backup is older
+  dashboards:
+    enabled: false               # a Grafana dashboard in a ConfigMap, found by its label
+    labels: {grafana_dashboard: "1"}
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+## restricted-v2 compatible; leave the IDs empty on OpenShift. Plain Kubernetes: fsGroup: 65532.
+podSecurityContext: {}
+containerSecurityContext:
+  readOnlyRootFilesystem: true
+
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

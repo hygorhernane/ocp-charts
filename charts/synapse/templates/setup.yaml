@@ -1,0 +1,37 @@
+{{- $full := include "common.names.fullname" . -}}
+{{- $spec := include "syn.setupPod" . -}}
+# Makes the first administrator and the demo. The name changes with everything the Job runs with, so a change makes a new Job and no change keeps it.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $full | trunc 46 | trimSuffix "-" }}-setup-{{ printf "%s%s%s" $spec (.Files.Get "files/scripts/setup.py") (.Files.Get "files/scripts/chart.py") | sha256sum | trunc 8 }}
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "setup") | nindent 4 }}
+spec:
+  backoffLimit: 20      # tries for some hours: a database or a key that was wrong may be put right meanwhile
+  template:
+    metadata:
+      labels:
+        {{- include "common.labels.selector" (dict "context" $ "component" "setup") | nindent 8 }}
+        synapse-database: "true"
+        synapse-client: "true"
+    spec: {{- $spec | nindent 6 }}
+{{- define "syn.setupPod" -}}
+restartPolicy: OnFailure
+{{ include "syn.pod" . }}
+initContainers:
+  {{- include "syn.prepareStep" (dict "context" .) | nindent 2 }}
+containers:
+  - name: setup
+    {{- include "syn.step" . | nindent 4 }}
+    {{- include "syn.small" . | nindent 4 }}
+    command: [python, /scripts/setup.py]
+    env:
+      {{- include "syn.stepEnv" . | nindent 6 }}
+      - {name: DEMO, value: {{ .Values.demo.enabled | quote }}}
+    volumeMounts:
+      - {name: scripts, mountPath: /scripts, readOnly: true}
+      - {name: secrets, mountPath: /secrets, readOnly: true}
+      - {name: prepared, mountPath: /prepared, readOnly: true}
+      - {name: tmp, mountPath: /tmp}
+volumes: {{- include "syn.volumes" . | nindent 2 }}
+{{- end -}}

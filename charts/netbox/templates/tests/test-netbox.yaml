@@ -1,0 +1,30 @@
+{{- $full := include "common.names.fullname" . -}}
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ $full }}-test
+  labels: {{- include "netbox.labels" (dict "context" $ "component" "test" "files" true) | nindent 4 }}
+  annotations:
+    helm.sh/hook: test
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  restartPolicy: Never
+  {{- include "netbox.pod" . | nindent 2 }}
+  {{- include "netbox.affinity" . | nindent 2 }}
+  containers:
+    - name: test
+      {{- include "netbox.container" . | nindent 6 }}
+      command: [python, /scripts/test.py]
+      env:
+        {{- include "netbox.env" . | nindent 8 }}
+        - {name: SERVICE, value: {{ $full }}}
+        - {name: WORKERS_WANTED, value: {{ include "netbox.workerReplicas" . | quote }}}
+      resources:
+        requests: {cpu: 50m, memory: 256Mi}
+        limits: {memory: 1Gi}
+      volumeMounts:
+        {{- include "netbox.mounts" . | nindent 8 }}
+        {{- if .Values.demo.enabled }}
+        - {name: demo, mountPath: /secrets/demo, readOnly: true}
+        {{- end }}
+  volumes: {{- include "netbox.volumes" (dict "context" $ "files" true "demo" true) | nindent 4 }}
