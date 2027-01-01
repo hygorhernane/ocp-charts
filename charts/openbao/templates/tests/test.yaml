@@ -1,0 +1,42 @@
+{{- $name := include "bao.name" . -}}
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ $name }}-test
+  labels: {{- include "common.labels.standard" (dict "context" $ "component" "test") | nindent 4 }}
+  annotations:
+    helm.sh/hook: test
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  restartPolicy: Never
+  {{- include "bao.pod" . | nindent 2 }}
+  containers:
+    - name: test
+      command: [python3, /scripts/test.py]
+      {{- include "bao.python" . | nindent 6 }}
+      env:
+        - {name: PYTHONDONTWRITEBYTECODE, value: "1"}
+        - {name: URL, value: {{ include "bao.url" . | quote }}}
+        - {name: SETUP, value: {{ include "bao.setup" . | quote }}}
+        - {name: ADMIN, value: {{ .Values.setup.adminUser | quote }}}
+        - {name: DEMO, value: {{ ternary "1" "" .Values.demo.enabled | quote }}}
+        - {name: REPLICAS, value: {{ include "bao.replicas" . | quote }}}
+      volumeMounts:
+        - {name: scripts, mountPath: /scripts, readOnly: true}
+        - {name: ca, mountPath: /ca, readOnly: true}
+        {{- if include "bao.setup" . }}
+        - {name: keys, mountPath: /keys, readOnly: true}
+        {{- end }}
+  volumes:
+    - {name: scripts, configMap: {name: {{ $name }}-scripts}}
+    - {name: ca, secret: {secretName: {{ include "bao.tls" . }}, items: [{key: ca.crt, path: ca.crt}]}}
+    {{- if include "bao.setup" . }}
+    - name: keys
+      secret:
+        secretName: {{ include "bao.keys" . }}
+        items:
+          - {key: admin-password, path: admin-password}
+          {{- if .Values.demo.enabled }}
+          - {key: demo-password, path: demo-password}
+          {{- end }}
+    {{- end }}

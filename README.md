@@ -58,6 +58,7 @@ Base Images.
 | [zookeeper](charts/zookeeper) | Apache ZooKeeper 3.9, one or several servers, for Solr, ClickHouse, HBase and others | 0.1.0 |
 | [phpmyadmin](charts/phpmyadmin) | phpMyAdmin 5.2, prepared servers, checked certificates, several pods, saved queries | 0.1.0 |
 | [ghost](charts/ghost) | Ghost 6.85 with MySQL 8.4, blog and newsletters, owner made at installation, backups with a copy in a bucket, nothing loaded from other companies | 0.1.0 |
+| [openbao](charts/openbao) | OpenBao 2.7, a safe for passwords, keys and certificates (fork of Vault), with one or three servers and checked backups | 0.1.0 |
 | [step-ca](charts/step-ca) | step-ca 0.31, a certificate authority of your own with ACME, for certificates inside your network | 0.1.0 |
 | [clickhouse](charts/clickhouse) | ClickHouse 26.3, a database for analytics: one server, or shards and copies with ClickHouse Keeper | 0.1.0 |
 | [vaultwarden](charts/vaultwarden) | Vaultwarden 1.38, a password safe for teams that works with the Bitwarden apps, nobody can sign up alone, with backup and restore | 0.1.0 |

@@ -1,0 +1,9 @@
+# Three servers, backups also in a bucket, numbers and alerts.
+ha: {enabled: true}
+size: medium
+unseal: {mode: auto}
+kubernetesAuth: {enabled: true}
+backup: {enabled: true}
+objectStorage: {enabled: true, endpoint: "https://s3.example.com", bucket: backups, existingSecret: bucket-keys}
+monitoring: {serviceMonitor: {enabled: true}, rules: {enabled: true}, dashboards: {enabled: true}}
+exposure: {type: route, host: vault.apps.example.com}

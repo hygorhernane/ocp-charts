@@ -1,0 +1,54 @@
+{{- include "bao.validate" . -}}{{- $name := include "bao.name" . -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}
+  labels: {{- include "common.labels.standard" (dict "context" $) | nindent 4 }}
+data:
+  openbao.json: |
+    {{- include "bao.config" . | nindent 4 }}
+  {{- if include "bao.setup" . }}
+  initialize.json: |
+    {{- include "bao.initialize" . | nindent 4 }}
+  {{- end }}
+  {{- if eq .Values.unseal.mode "external" }}
+  seal.json: {{ dict .Values.unseal.external.type .Values.unseal.external.config | toJson | quote }}
+  {{- end }}
+  admin-policy.hcl: {{ include "bao.policy.admin" . | quote }}
+  backup-policy.hcl: {{ include "bao.policy.backup" . | quote }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}-scripts
+  labels: {{- include "common.labels.standard" (dict "context" $) | nindent 4 }}
+data:
+  {{- (.Files.Glob "files/scripts/*").AsConfig | nindent 2 }}
+{{- if not .Values.tls.existingSecret }}
+{{- $secret := include "bao.tls" . }}{{- $old := lookup "v1" "Secret" .Release.Namespace $secret }}
+{{- $hosts := list "localhost" }}{{- $ns := .Release.Namespace }}
+{{- range $s := list $name (include "bao.headless" .) (printf "*.%s" (include "bao.headless" .)) }}
+{{- $hosts = concat $hosts (list $s (printf "%s.%s" $s $ns) (printf "%s.%s.svc" $s $ns) (printf "%s.%s.svc.cluster.local" $s $ns)) }}
+{{- end }}
+{{- $hosts = concat $hosts .Values.tls.extraHosts }}{{- $sum := $hosts | join "," | sha256sum | trunc 16 }}
+{{- $ca := "" }}{{- $crt := "" }}{{- $key := "" }}
+{{- if and $old $old.data (eq (dig "metadata" "annotations" "openbao/hosts" "" $old) $sum) }}
+{{- $ca = index $old.data "ca.crt" }}{{- $crt = index $old.data "tls.crt" }}{{- $key = index $old.data "tls.key" }}
+{{- else }}
+{{- $a := genCA (printf "%s-ca" $name) 3650 }}{{- $c := genSignedCert $name (list "127.0.0.1") $hosts 3650 $a }}
+{{- $ca = $a.Cert | b64enc }}{{- $crt = $c.Cert | b64enc }}{{- $key = $c.Key | b64enc }}
+{{- end }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $secret }}
+  labels: {{- include "common.labels.standard" (dict "context" $) | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep      # the apps that trust it keep working when the release is installed again
+    openbao/hosts: {{ $sum | quote }}
+type: kubernetes.io/tls
+data: {ca.crt: {{ $ca }}, tls.crt: {{ $crt }}, tls.key: {{ $key }}}
+{{- $_ := set .Values.tls "made" ($ca | b64dec) }}
+{{- end }}
+{{- include "bao.exposure" . }}

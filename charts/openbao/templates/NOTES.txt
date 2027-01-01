@@ -1,0 +1,30 @@
+{{- $name := include "bao.name" . -}}{{- $ns := .Release.Namespace -}}{{- $v := .Values -}}{{- $n := int (include "bao.replicas" .) -}}
+OpenBao {{ .Chart.AppVersion }} is being installed in namespace {{ $ns }}, with {{ $n }} server(s).
+
+Address:   {{ include "bao.url" . }}{{ if ne (include "common.exposure.type" .) "none" }}  and  https://{{ $v.exposure.host }}{{ end }}
+Trust:     the certificate authority is in the Secret {{ include "bao.tls" . }}, key ca.crt
+Check:     helm test {{ .Release.Name }} -n {{ $ns }}
+{{- if eq $v.unseal.mode "manual" }}
+
+OPENBAO IS LOCKED, and its pods are "not ready" until people unlock it. Only once, for the first start:
+  kubectl -n {{ $ns }} exec {{ $name }}-0 -- bao operator init
+It shows five keys and one token, and never again. Give the keys to different people, outside this cluster.
+Without three of the five, nobody can ever read the data. Then, with three different keys, and again after every restart{{ if gt $n 1 }} of a server,
+for each of {{ range $i := until $n }}{{ $name }}-{{ $i }} {{ end }}{{ end }}:
+  kubectl -n {{ $ns }} exec -it {{ $name }}-0 -- bao operator unseal
+{{- else }}
+Sign-in:   {{ $v.setup.adminUser }} (method "Userpass"), password:
+  kubectl -n {{ $ns }} get secret {{ include "bao.keys" . }} -o jsonpath='{.data.admin-password}' | base64 -d
+{{- if $v.demo.enabled }}
+Demo:      sign in as "demo", password in the same Secret, key demo-password; then open secret/demo
+{{- end }}
+{{- end }}
+{{- if eq $v.unseal.mode "auto" }}
+
+SAVE THE UNSEAL KEY NOW, outside the cluster. Without it, neither the data nor any backup can ever be read:
+  kubectl -n {{ $ns }} get secret {{ default (include "bao.keys" .) $v.unseal.auto.existingSecret }} -o yaml > openbao-keys.yaml
+{{- end }}
+{{- if and $v.networkPolicy.enabled (not $v.networkPolicy.from) }}
+
+Only pods of this namespace may connect{{ if ne (include "common.exposure.type" .) "none" }}, and everybody through the public address{{ end }}. For others, set networkPolicy.from.
+{{- end }}

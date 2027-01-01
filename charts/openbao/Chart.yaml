@@ -1,0 +1,30 @@
+apiVersion: v2
+name: openbao
+description: OpenBao, a safe for passwords, keys and certificates (the open-source fork of Vault) - encrypted, with three servers if you like, unlocking by people or by itself, and checked backups. For OpenShift and any Kubernetes.
+type: application
+version: 0.1.0
+appVersion: "2.7.4"
+kubeVersion: ">=1.29.0-0"
+home: https://github.com/hygorhernane/ocp-charts/tree/main/charts/openbao
+icon: https://raw.githubusercontent.com/hygorhernane/ocp-charts/main/charts/openbao/icon.svg
+sources:
+  - https://github.com/hygorhernane/ocp-charts/tree/main/charts/openbao
+  - https://github.com/hygorhernane/ocp-images/tree/main/apps/openbao
+  - https://github.com/openbao/openbao
+maintainers:
+  - name: Hygor Hernane
+    url: https://github.com/hygorhernane
+keywords: [openbao, vault, secrets, encryption, pki, security, openshift]
+dependencies:
+  - name: common
+    version: 0.1.x
+    repository: file://../common
+annotations:
+  charts.openshift.io/name: openbao
+  charts.openshift.io/provider: Hygor Hernane
+  charts.openshift.io/supportURL: https://github.com/hygorhernane/ocp-charts/issues
+  artifacthub.io/license: Apache-2.0
+  artifacthub.io/containsSecurityUpdates: "false"
+  artifacthub.io/changes: |
+    - kind: added
+      description: First version

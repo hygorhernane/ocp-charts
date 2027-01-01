@@ -1,0 +1,332 @@
+{
+ "title": "OpenBao",
+ "uid": "openbao-chart",
+ "schemaVersion": 39,
+ "timezone": "browser",
+ "refresh": "30s",
+ "time": {
+  "from": "now-6h",
+  "to": "now"
+ },
+ "templating": {
+  "list": [
+   {
+    "name": "datasource",
+    "type": "datasource",
+    "query": "prometheus"
+   },
+   {
+    "name": "namespace",
+    "type": "query",
+    "datasource": {
+     "type": "prometheus",
+     "uid": "$datasource"
+    },
+    "query": {
+     "query": "label_values(vault_core_unsealed, namespace)",
+     "refId": "namespace"
+    },
+    "definition": "label_values(vault_core_unsealed, namespace)",
+    "refresh": 2,
+    "includeAll": false
+   },
+   {
+    "name": "service",
+    "type": "query",
+    "datasource": {
+     "type": "prometheus",
+     "uid": "$datasource"
+    },
+    "query": {
+     "query": "label_values(vault_core_unsealed{namespace=~\"$namespace\"}, service)",
+     "refId": "service"
+    },
+    "definition": "label_values(vault_core_unsealed{namespace=~\"$namespace\"}, service)",
+    "refresh": 2,
+    "includeAll": false
+   }
+  ]
+ },
+ "panels": [
+  {
+   "id": 1,
+   "title": "Unlocked servers",
+   "type": "stat",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "$datasource"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 0,
+    "w": 6,
+    "h": 4
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none"
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "sum(max by (pod) (vault_core_unsealed{namespace=~\"$namespace\",service=~\"$service\"}))",
+     "legendFormat": "{{pod}}{{persistentvolumeclaim}}"
+    }
+   ]
+  },
+  {
+   "id": 2,
+   "title": "Leader",
+   "type": "stat",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "$datasource"
+   },
+   "gridPos": {
+    "x": 6,
+    "y": 0,
+    "w": 6,
+    "h": 4
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none"
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "sum(max by (pod) (vault_core_active{namespace=~\"$namespace\",service=~\"$service\"}))",
+     "legendFormat": "{{pod}}{{persistentvolumeclaim}}"
+    }
+   ]
+  },
+  {
+   "id": 3,
+   "title": "Servers that may be lost",
+   "type": "stat",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "$datasource"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 0,
+    "w": 6,
+    "h": 4
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none"
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "max(vault_autopilot_failure_tolerance{namespace=~\"$namespace\",service=~\"$service\"})",
+     "legendFormat": "{{pod}}{{persistentvolumeclaim}}"
+    }
+   ]
+  },
+  {
+   "id": 4,
+   "title": "Leases",
+   "type": "stat",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "$datasource"
+   },
+   "gridPos": {
+    "x": 18,
+    "y": 0,
+    "w": 6,
+    "h": 4
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none"
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "max(vault_expire_num_leases{namespace=~\"$namespace\",service=~\"$service\"})",
+     "legendFormat": "{{pod}}{{persistentvolumeclaim}}"
+    }
+   ]
+  },
+  {
+   "id": 5,
+   "title": "Requests per second",
+   "type": "timeseries",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "$datasource"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 4,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "reqps"
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "sum by (pod) (rate(vault_core_handle_request_count{namespace=~\"$namespace\",service=~\"$service\"}[5m]))",
+     "legendFormat": "{{pod}}{{persistentvolumeclaim}}"
+    }
+   ]
+  },
+  {
+   "id": 6,
+   "title": "Sign-ins per second",
+   "type": "timeseries",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "$datasource"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 4,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "reqps"
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "sum by (pod) (rate(vault_core_handle_login_request_count{namespace=~\"$namespace\",service=~\"$service\"}[5m]))",
+     "legendFormat": "{{pod}}{{persistentvolumeclaim}}"
+    }
+   ]
+  },
+  {
+   "id": 7,
+   "title": "Mean time of a request",
+   "type": "timeseries",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "$datasource"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 12,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "ms"
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "sum by (pod) (rate(vault_core_handle_request_sum{namespace=~\"$namespace\",service=~\"$service\"}[5m])) / sum by (pod) (rate(vault_core_handle_request_count{namespace=~\"$namespace\",service=~\"$service\"}[5m]))",
+     "legendFormat": "{{pod}}{{persistentvolumeclaim}}"
+    }
+   ]
+  },
+  {
+   "id": 8,
+   "title": "Audit log that failed",
+   "type": "timeseries",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "$datasource"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 12,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none"
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "sum(increase(vault_audit_log_request_failure{namespace=~\"$namespace\",service=~\"$service\"}[5m])) + sum(increase(vault_audit_log_response_failure{namespace=~\"$namespace\",service=~\"$service\"}[5m]))",
+     "legendFormat": "{{pod}}{{persistentvolumeclaim}}"
+    }
+   ]
+  },
+  {
+   "id": 9,
+   "title": "Memory",
+   "type": "timeseries",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "$datasource"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 20,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "bytes"
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "vault_runtime_alloc_bytes{namespace=~\"$namespace\",service=~\"$service\"}",
+     "legendFormat": "{{pod}}{{persistentvolumeclaim}}"
+    }
+   ]
+  },
+  {
+   "id": 10,
+   "title": "Free space of the volumes",
+   "type": "timeseries",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "$datasource"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 20,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "bytes"
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "kubelet_volume_stats_available_bytes{namespace=~\"$namespace\",persistentvolumeclaim=~\"data-.*openbao.*\"}",
+     "legendFormat": "{{pod}}{{persistentvolumeclaim}}"
+    }
+   ]
+  }
+ ]
+}

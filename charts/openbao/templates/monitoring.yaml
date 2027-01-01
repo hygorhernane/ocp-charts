@@ -1,0 +1,100 @@
+{{- $name := include "bao.name" . -}}{{- $m := .Values.monitoring -}}{{- $labels := include "common.labels.standard" (dict "context" $ "component" "server") -}}
+{{- if $m.serviceMonitor.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ $name }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "common.labels.selector" (dict "context" $ "component" "server") | nindent 6 }}
+      openbao-service: servers
+  endpoints:
+    - port: metrics
+      path: /v1/sys/metrics
+      params: {format: [prometheus]}
+      interval: {{ $m.serviceMonitor.interval }}
+{{- end }}
+{{- if $m.rules.enabled }}
+{{- $ns := .Release.Namespace }}{{- $s := printf "namespace=%q,service=%q" $ns (include "bao.headless" .) }}{{- $n := int (include "bao.replicas" .) }}
+{{- $ready := printf "kube_statefulset_status_replicas_ready{namespace=%q,statefulset=%q}" $ns $name }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ $name }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  groups:
+    - name: {{ $name }}
+      rules:
+        - alert: OpenBaoDown
+          expr: {{ printf "%s < 1" $ready | quote }}
+          for: 2m
+          labels: {severity: critical}
+          annotations: {summary: "OpenBao {{ $name }}: no server is unlocked and answers. Programs get no secrets"}
+        - alert: OpenBaoLocked
+          expr: {{ printf "max by (pod) (vault_core_unsealed{%s}) == 0" $s | quote }}
+          for: 2m
+          labels: {severity: critical}
+          annotations: {summary: "OpenBao: {{ "{{ $labels.pod }}" }} runs but is locked. {{ ternary "People must unlock it with their keys" "It should unlock itself: see its log" (eq .Values.unseal.mode "manual") }}"}
+        - alert: OpenBaoNoLeader
+          expr: {{ printf "sum(max by (pod) (vault_core_active{%s})) < 1 and %s > 0" $s $ready | replace (printf " and %s" $ready) (printf " and on() %s" $ready) | quote }}
+          for: 2m
+          labels: {severity: critical}
+          annotations: {summary: "OpenBao {{ $name }} has no leader: nothing can be read or written"}
+        {{- if gt $n 1 }}
+        - alert: OpenBaoServerMissing
+          expr: {{ printf "%s < %d" $ready $n | quote }}
+          for: 10m
+          labels: {severity: warning}
+          annotations: {summary: "OpenBao {{ $name }}: fewer than {{ $n }} servers are unlocked. Another loss can stop it"}
+        - alert: OpenBaoUnhealthy
+          expr: {{ printf "min(vault_autopilot_healthy{%s}) < 1" $s | quote }}
+          for: 10m
+          labels: {severity: warning}
+          annotations: {summary: "OpenBao {{ $name }}: the leader says that a server is not healthy or lags behind"}
+        {{- end }}
+        - alert: OpenBaoNumbersMissing
+          expr: {{ printf "count(up{%s} == 1) < %d or absent(up{%s})" $s $n $s | quote }}
+          for: 10m
+          labels: {severity: warning}
+          annotations: {summary: "OpenBao {{ $name }}: the numbers cannot be read, so the other alerts are partly blind"}
+        {{- if .Values.audit.enabled }}
+        - alert: OpenBaoAuditFails
+          expr: {{ printf "sum(increase(vault_audit_log_request_failure{%s}[5m])) + sum(increase(vault_audit_log_response_failure{%s}[5m])) > 0" $s $s | quote }}
+          labels: {severity: critical}
+          annotations: {summary: "OpenBao {{ $name }} cannot write its audit log. It refuses requests while that is so"}
+        {{- end }}
+        - alert: OpenBaoDataVolumeAlmostFull
+          expr: {{ printf "kubelet_volume_stats_available_bytes{namespace=%q,persistentvolumeclaim=~\"data-%s-[0-9]+\"} / kubelet_volume_stats_capacity_bytes < 0.15" $ns $name | quote }}
+          for: 10m
+          labels: {severity: critical}
+          annotations: {summary: "OpenBao: less than 15% of the volume {{ "{{ $labels.persistentvolumeclaim }}" }} is free"}
+        {{- if .Values.backup.enabled }}
+        {{- if .Values.persistence.backup.enabled }}
+        - alert: OpenBaoBackupVolumeAlmostFull
+          expr: {{ printf "kubelet_volume_stats_available_bytes{namespace=%q,persistentvolumeclaim=\"%s-backup\"} / kubelet_volume_stats_capacity_bytes < 0.15" $ns $name | quote }}
+          labels: {severity: warning}
+          annotations: {summary: "OpenBao {{ $name }}: less than 15% of the backup volume is free"}
+        {{- end }}
+        - alert: OpenBaoBackupFailed
+          expr: {{ printf "kube_cronjob_status_last_schedule_time{namespace=%q,cronjob=\"%s-backup\"} > (kube_cronjob_status_last_successful_time{namespace=%q,cronjob=\"%s-backup\"} or kube_cronjob_status_last_schedule_time{namespace=%q,cronjob=\"%s-backup\"} * 0)" $ns $name $ns $name $ns $name | quote }}
+          for: 10m
+          labels: {severity: warning}
+          annotations: {summary: "OpenBao {{ $name }}: the last backup did not succeed"}
+        {{- end }}
+{{- end }}
+{{- if $m.dashboards.enabled }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}-dashboard
+  labels:
+    {{- $labels | nindent 4 }}
+    {{- toYaml $m.dashboards.labels | nindent 4 }}
+data:
+  {{ $name }}.json: {{ .Files.Get "files/dashboard.json" | toJson }}
+{{- end }}

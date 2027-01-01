@@ -1,0 +1,103 @@
+{{- $name := include "bao.name" . -}}{{- $v := .Values -}}
+{{- if $v.backup.enabled }}
+{{- $labels := include "common.labels.standard" (dict "context" $ "component" "backup") }}
+{{- $o := $v.objectStorage }}{{- $vol := $v.persistence.backup }}
+{{- range $what := list "backup" "restore" }}
+---
+{{- if eq $what "restore" }}
+# Never runs by itself: kubectl create job <name> --from=cronjob/{{ $name }}-restore
+{{- end }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $name }}-{{ $what }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  schedule: {{ $v.backup.schedule | quote }}
+  suspend: {{ eq $what "restore" }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    metadata:
+      labels: {{- $labels | nindent 8 }}
+    spec:
+      backoffLimit: {{ ternary 0 2 (eq $what "restore") }}
+      template:
+        metadata:
+          labels: {{- $labels | nindent 12 }}
+        spec:
+          restartPolicy: Never
+          {{- include "bao.pod" $ | nindent 10 }}
+          {{- with $v.nodeSelector }}
+          nodeSelector: {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $v.tolerations }}
+          tolerations: {{- toYaml . | nindent 12 }}
+          {{- end }}
+          containers:
+            - name: {{ $what }}
+              command: [python3, /scripts/backup.py, {{ ternary "save" "restore" (eq $what "backup") }}]
+              {{- include "bao.python" $ | nindent 14 }}
+              env:
+                - {name: PYTHONDONTWRITEBYTECODE, value: "1"}
+                - {name: PYTHONUNBUFFERED, value: "1"}
+                - {name: URL, value: {{ include "bao.url" $ | quote }}}
+                - {name: KEEP, value: {{ $v.backup.keep | quote }}}
+                {{- if eq $what "restore" }}
+                - {name: RESTORE, value: {{ $v.backup.restore | quote }}}
+                - {name: FORCE, value: {{ $v.backup.restoreForce | quote }}}
+                - {name: TOKEN, valueFrom: {secretKeyRef: {name: {{ $name }}-restore, key: token, optional: true}}}
+                {{- end }}
+                {{- if $o.enabled }}
+                - {name: S3_ENDPOINT, value: {{ $o.endpoint | quote }}}
+                - {name: S3_REGION, value: {{ $o.region | quote }}}
+                - {name: S3_BUCKET, value: {{ $o.bucket | quote }}}
+                - {name: S3_PREFIX, value: {{ default (printf "%s/%s" $.Release.Namespace $name) $o.prefix | quote }}}
+                - {name: S3_ID, valueFrom: {secretKeyRef: {name: {{ $o.existingSecret }}, key: {{ $o.accessKeyKey }}}}}
+                - {name: S3_KEY, valueFrom: {secretKeyRef: {name: {{ $o.existingSecret }}, key: {{ $o.secretKeyKey }}}}}
+                {{- end }}
+              volumeMounts:
+                - {name: scripts, mountPath: /scripts, readOnly: true}
+                - {name: ca, mountPath: /ca, readOnly: true}
+                - {name: backup, mountPath: /backup}
+                - {name: tmp, mountPath: /tmp}
+                {{- if eq $what "backup" }}
+                - {name: keys, mountPath: /keys, readOnly: true}
+                {{- end }}
+                {{- if $v.trustedCA.existingConfigMap }}
+                - {name: company-ca, mountPath: /company-ca, readOnly: true}
+                {{- end }}
+          volumes:
+            - {name: scripts, configMap: {name: {{ $name }}-scripts}}
+            - {name: ca, secret: {secretName: {{ include "bao.tls" $ }}, items: [{key: ca.crt, path: ca.crt}]}}
+            - {name: tmp, emptyDir: {}}
+            {{- if eq $what "backup" }}
+            - {name: keys, secret: {secretName: {{ include "bao.keys" $ }}, items: [{key: backup-secret-id, path: backup-secret-id}]}}
+            {{- end }}
+            {{- with $v.trustedCA.existingConfigMap }}
+            - {name: company-ca, configMap: {name: {{ . }}}}
+            {{- end }}
+            {{- if $vol.enabled }}
+            - {name: backup, persistentVolumeClaim: {claimName: {{ $name }}-backup}}
+            {{- else }}
+            - {name: backup, emptyDir: {}}
+            {{- end }}
+{{- end }}
+{{- if $vol.enabled }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $name }}-backup
+  labels: {{- $labels | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: [{{ $vol.accessMode }}]
+  {{- with $vol.storageClass }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources: {requests: {storage: {{ $vol.size }}}}
+{{- end }}
+{{- end }}

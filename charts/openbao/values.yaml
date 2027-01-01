@@ -1,0 +1,138 @@
+## Option names follow CONVENTIONS.md at the repository root.
+
+global:
+  imageRegistry: ""
+  imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+commonLabels: {}
+
+image:
+  registry: quay.io
+  repository: hygorhernane/openbao
+  tag: "2.7.4-1"
+  digest: ""                     # pin in production; wins over tag
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+## small, medium or large: memory and processors; explicit resources win.
+size: small
+resources: {}
+
+demo:
+  enabled: false                 # an example secret and a sign-in "demo" that may only read it. Needs unseal.mode auto or external
+
+ha:
+  enabled: false                 # several servers with the same data; one may be lost (of five: two)
+  replicas: 3                    # 3 or 5
+  readFromFollowers: false       # true: every server answers reads, which is faster with many clients. But a program may not find at once what it just wrote
+
+## After every start OpenBao is locked ("sealed"): its data is encrypted and it does not know the key. Who unlocks it?
+unseal:
+  mode: manual                   # manual: people, with the keys that the first start gives them. The safest way
+                                 # auto: by itself, with a key in a Secret of this namespace. Who can read that Secret and the volume can read everything
+                                 # external: by itself, with a key that a key service keeps (KMS, or another OpenBao with transit)
+  auto:
+    existingSecret: ""           # your own: key unseal-key, exactly 32 bytes. Empty: a Job makes it once and never again
+  external:
+    type: ""                     # awskms, azurekeyvault, gcpckms, ocikms, transit... as OpenBao calls it
+    config: {}                   # its settings without secrets, for example {address: "https://bao.example.com:8200", key_name: unseal, mount_path: transit/}
+    existingSecret: ""           # its secrets, as environment variables, for example BAO_TOKEN or AWS_SECRET_ACCESS_KEY
+
+## With auto and external, the first start sets these things up, once. With manual, people do it: see the README.
+setup:
+  adminUser: admin               # may do everything. Its password is in the Secret <release>-openbao-keys
+
+kubernetesAuth:
+  enabled: false                 # pods sign in with their service account. Makes a ClusterRoleBinding (system:auth-delegator): needs a cluster administrator
+
+audit:
+  enabled: true                  # every request goes to the pod's log; secrets in it are hashed
+
+openbao:
+  config: {}                     # any other setting of the configuration file, for example {default_lease_ttl: 24h}
+  trustedProxies: []             # addresses of your router, for example [10.128.0.0/14]: the audit log then has the real address of the client
+
+tls:                             # always on. Empty: a certificate of its own, for 10 years
+  existingSecret: ""             # tls.crt, tls.key and ca.crt. A new one is taken without a restart
+  extraHosts: []                 # further names for the chart's own certificate
+
+persistence:
+  data:
+    storageClass: ""
+    accessMode: ReadWriteOnce
+    size: 10Gi
+  backup:                        # only with backup.enabled
+    enabled: true                # false: backups are only in the bucket of objectStorage
+    storageClass: ""
+    accessMode: ReadWriteOnce
+    size: 5Gi
+
+backup:                          # encrypted, as the data is: a backup is worth nothing without the unseal keys. Keep those elsewhere
+  enabled: false                 # by a schedule, while the servers run. Also makes the CronJob for restoring, which never runs by itself
+  schedule: "20 * * * *"
+  keep: 48                       # older ones are deleted
+  restore: latest                # what the restore Job takes: latest, or the name of a backup such as 2027-01-31T022000Z
+  restoreForce: false            # true: also a backup that other unseal keys belong to, for a new installation with mode manual
+
+objectStorage:                   # a copy of every backup in a bucket (S3)
+  enabled: false
+  endpoint: ""                   # empty: Amazon
+  region: us-east-1
+  bucket: ""
+  prefix: ""                     # folder; empty: <namespace>/<name>
+  existingSecret: ""
+  accessKeyKey: AWS_ACCESS_KEY_ID          # the names of the keys inside the Secret
+  secretKeyKey: AWS_SECRET_ACCESS_KEY
+
+## Certificate authorities of your own for the bucket and the key service, besides the public ones.
+trustedCA:
+  existingConfigMap: ""          # keys that end in .crt or .pem
+
+exposure:                        # an address outside the cluster, for the web page and the API
+  type: none                     # auto: route on OpenShift, ingress elsewhere
+  host: ""
+  annotations: {}                # an Ingress needs the one of your controller for HTTPS to the pods
+  ingress:
+    className: ""
+    tlsSecret: ""                # the certificate that browsers see
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}                # for example the role for your cloud's key service
+
+## restricted-v2 compatible; leave the IDs empty on OpenShift. Plain Kubernetes: fsGroup: 1001.
+podSecurityContext: {}
+containerSecurityContext:
+  readOnlyRootFilesystem: true
+
+networkPolicy:
+  enabled: true
+  ## Who may connect. Empty: every pod of the same namespace. Entries as in a NetworkPolicy, for example
+  ## [{namespaceSelector: {matchLabels: {openbao-client: "true"}}}]
+  from: []
+
+monitoring:
+  serviceMonitor:
+    enabled: false               # needs the Prometheus Operator
+    interval: 30s
+  rules:
+    enabled: false               # alerts: locked, no leader, a server missing, audit log fails, full volume, backup failed
+  dashboards:
+    enabled: false               # a Grafana dashboard in a ConfigMap, found by its label
+    labels: {grafana_dashboard: "1"}
+
+tools:                           # Python: makes the keys, prepares the start, backs up and checks
+  image:
+    registry: registry.access.redhat.com
+    repository: hi/python
+    tag: "3.13"
+    digest: ""
+    pullPolicy: IfNotPresent
+
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}                     # empty: servers on different nodes where possible

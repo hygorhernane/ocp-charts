@@ -1,0 +1,3 @@
+# One server that unlocks itself, with an example.
+demo: {enabled: true}
+unseal: {mode: auto}

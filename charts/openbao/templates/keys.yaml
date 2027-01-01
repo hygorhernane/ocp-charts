@@ -1,0 +1,73 @@
+{{- $v := .Values -}}
+{{- if or (include "bao.setup" .) $v.backup.enabled }}
+{{- $name := include "bao.name" . -}}{{- $labels := include "common.labels.standard" (dict "context" $ "component" "keys") }}
+{{- $want := list "backup-secret-id" }}
+{{- if include "bao.setup" . }}{{- $want = append $want "admin-password" }}{{- end }}
+{{- if $v.demo.enabled }}{{- $want = append $want "demo-password" }}{{- end }}
+{{- if and (eq $v.unseal.mode "auto") (not $v.unseal.auto.existingSecret) }}{{- $want = append $want "unseal-key" }}{{- end }}
+{{- $image := include "common.images.image" (dict "image" $v.tools.image "context" $) }}
+# The Job may make Secrets, and read and complete only the one of this installation. Nothing else runs with this account.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}-keys
+  labels: {{- $labels | nindent 4 }}
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}-keys
+  labels: {{- $labels | nindent 4 }}
+rules:
+  - {apiGroups: [""], resources: [secrets], verbs: [create]}
+  - {apiGroups: [""], resources: [secrets], resourceNames: [{{ include "bao.keys" . }}], verbs: [get, patch]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}-keys
+  labels: {{- $labels | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $name }}-keys}
+subjects: [{kind: ServiceAccount, name: {{ $name }}-keys, namespace: {{ .Release.Namespace }}}]
+---
+# The name has a hash: a Job cannot be changed, only replaced.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $name }}-keys-{{ printf "%s%s%s%s" (toJson $want) (.Files.Get "files/scripts/keys.py") $image (toJson (list $v.podSecurityContext $v.containerSecurityContext $v.tolerations $v.nodeSelector)) | sha256sum | trunc 8 }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  backoffLimit: 6
+  template:
+    metadata:
+      labels: {{- $labels | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      serviceAccountName: {{ $name }}-keys
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- include "common.images.pullSecrets" . | nindent 6 }}
+      {{- include "common.security.pod" . | nindent 6 }}
+      {{- with $v.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $v.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: keys
+          command: [python3, /scripts/keys.py]
+          {{- include "bao.python" . | nindent 10 }}
+          env:
+            - {name: PYTHONUNBUFFERED, value: "1"}
+            - {name: NAME, value: {{ include "bao.keys" . }}}
+            - {name: WANTED, value: {{ join " " $want | quote }}}
+            - {name: LABELS, value: {{ dict "app.kubernetes.io/name" (include "common.names.name" .) "app.kubernetes.io/instance" .Release.Name "app.kubernetes.io/component" "keys" | toJson | quote }}}
+          volumeMounts:
+            - {name: scripts, mountPath: /scripts, readOnly: true}
+            - {name: token, mountPath: /var/run/secrets/kubernetes.io/serviceaccount, readOnly: true}
+      volumes:
+        - {name: scripts, configMap: {name: {{ $name }}-scripts}}
+        {{- include "bao.token" . | nindent 8 }}
+{{- end }}

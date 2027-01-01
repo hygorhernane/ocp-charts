@@ -1,0 +1,216 @@
+{{- $name := include "bao.name" . -}}{{- $v := .Values -}}{{- $n := int (include "bao.replicas" .) -}}{{- $head := include "bao.headless" . -}}
+{{- $sel := include "common.labels.selector" (dict "context" $ "component" "server") -}}
+{{- $lab := include "common.labels.standard" (dict "context" $ "component" "server") -}}
+{{- $domain := printf "%s.%s.svc" $head .Release.Namespace -}}
+# For clients: only servers that are unlocked. Any of them will do; it passes the request on to the leader.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- $lab | nindent 4 }}
+    openbao-service: clients
+spec:
+  ports:
+    - {name: https, port: 8200, targetPort: 8200, protocol: TCP}
+  selector: {{- $sel | nindent 4 }}
+---
+# For the servers among themselves, and for the numbers: also those that are locked.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $head }}
+  labels:
+    {{- $lab | nindent 4 }}
+    openbao-service: servers
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  ports:
+    - {name: https, port: 8200, targetPort: 8200, protocol: TCP}
+    - {name: cluster, port: 8201, targetPort: 8201, protocol: TCP}
+    {{- if $v.monitoring.serviceMonitor.enabled }}
+    - {name: metrics, port: 9090, targetPort: 9090, protocol: TCP}
+    {{- end }}
+  selector: {{- $sel | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $name }}
+  labels: {{- $lab | nindent 4 }}
+spec:
+  replicas: {{ $n }}
+  serviceName: {{ $head }}
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels: {{- $sel | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- $lab | nindent 8 }}
+      annotations:
+        kubectl.kubernetes.io/default-container: openbao
+        checksum/config: {{ printf "%s%s%s" (include "bao.config" .) (.Files.Get "files/scripts/start.py") (toJson $v.unseal) | sha256sum }}
+        {{- with $v.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- include "bao.pod" . | nindent 6 }}
+      terminationGracePeriodSeconds: 40
+      {{- if gt $n 1 }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {{- $sel | nindent 14 }}
+      {{- end }}
+      initContainers:
+        - name: prepare
+          command: [python3, /scripts/start.py]
+          {{- include "bao.python" . | nindent 10 }}
+          env:
+            - {name: PYTHONUNBUFFERED, value: "1"}
+            - {name: POD_NAME, valueFrom: {fieldRef: {fieldPath: metadata.name}}}
+            - {name: DOMAIN, value: {{ $domain }}}
+            - {name: REPLICAS, value: {{ $n | quote }}}
+            - {name: MODE, value: {{ $v.unseal.mode }}}
+          volumeMounts:
+            - {name: run, mountPath: /run/bao}
+            - {name: data, mountPath: /openbao/data}
+            - {name: config, mountPath: /config, readOnly: true}
+            - {name: scripts, mountPath: /scripts, readOnly: true}
+            - {name: tls, mountPath: /tls, readOnly: true}
+            {{- if eq $v.unseal.mode "auto" }}
+            - {name: unseal, mountPath: /unseal, readOnly: true}
+            {{- end }}
+      containers:
+        - name: openbao
+          image: {{ include "common.images.image" (dict "image" $v.image "context" $) }}
+          imagePullPolicy: {{ $v.image.pullPolicy }}
+          {{- include "common.security.container" . | nindent 10 }}
+          args: [server, -config=/config/openbao.json, -config=/run/bao/server.json]
+          env:
+            - {name: POD_NAME, valueFrom: {fieldRef: {fieldPath: metadata.name}}}
+            - {name: BAO_RAFT_NODE_ID, value: $(POD_NAME)}
+            - {name: BAO_API_ADDR, value: "https://$(POD_NAME).{{ $domain }}:8200"}
+            - {name: BAO_CLUSTER_ADDR, value: "https://$(POD_NAME).{{ $domain }}:8201"}
+            # For "bao" inside the pod.
+            - {name: BAO_ADDR, value: "https://127.0.0.1:8200"}
+            - {name: BAO_CACERT, value: /tls/ca.crt}
+            - {name: HOME, value: /tmp}
+            {{- if $v.trustedCA.existingConfigMap }}
+            - {name: SSL_CERT_DIR, value: "/etc/ssl/certs:/etc/pki/tls/certs:/company-ca"}
+            {{- end }}
+          {{- if and (eq $v.unseal.mode "external") $v.unseal.external.existingSecret }}
+          envFrom: [{secretRef: {name: {{ $v.unseal.external.existingSecret }}}}]
+          {{- end }}
+          ports:
+            - {name: https, containerPort: 8200}
+            - {name: cluster, containerPort: 8201}
+            {{- if $v.monitoring.serviceMonitor.enabled }}
+            - {name: metrics, containerPort: 9090}
+            {{- end }}
+          # Alive: it answers, locked or not. Ready: it is unlocked.
+          startupProbe: {httpGet: {path: "/v1/sys/health?standbyok=true&sealedcode=204&uninitcode=204", port: 8200, scheme: HTTPS}, periodSeconds: 2, timeoutSeconds: 5, failureThreshold: 150}
+          livenessProbe: {httpGet: {path: "/v1/sys/health?standbyok=true&sealedcode=204&uninitcode=204", port: 8200, scheme: HTTPS}, periodSeconds: 20, timeoutSeconds: 10, failureThreshold: 6}
+          readinessProbe: {httpGet: {path: "/v1/sys/health?standbyok=true", port: 8200, scheme: HTTPS}, periodSeconds: 5, timeoutSeconds: 5}
+          lifecycle: {preStop: {sleep: {seconds: 5}}}      # until nobody is sent here any more
+          resources: {{- include "bao.resources" . | nindent 12 }}
+          volumeMounts:
+            - {name: run, mountPath: /run/bao, readOnly: true}
+            - {name: data, mountPath: /openbao/data}
+            - {name: config, mountPath: /config, readOnly: true}
+            - {name: tls, mountPath: /tls, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+            {{- if eq $v.unseal.mode "auto" }}
+            - {name: unseal, mountPath: /unseal, readOnly: true}
+            {{- end }}
+            {{- if or (include "bao.setup" .) $v.backup.enabled }}
+            - {name: keys, mountPath: /keys, readOnly: true}
+            {{- end }}
+            {{- if $v.trustedCA.existingConfigMap }}
+            - {name: company-ca, mountPath: /company-ca, readOnly: true}
+            {{- end }}
+            {{- if $v.kubernetesAuth.enabled }}
+            - {name: token, mountPath: /var/run/secrets/kubernetes.io/serviceaccount, readOnly: true}
+            {{- end }}
+      volumes:
+        - {name: run, emptyDir: {medium: Memory, sizeLimit: 1Mi}}
+        - {name: tmp, emptyDir: {medium: Memory, sizeLimit: 64Mi}}      # "bao login" keeps its token here: never on a disk
+        - {name: config, configMap: {name: {{ $name }}}}
+        - {name: scripts, configMap: {name: {{ $name }}-scripts}}
+        - {name: tls, secret: {secretName: {{ include "bao.tls" . }}}}
+        # Until the Job has made the Secret, the pod waits.
+        {{- if eq $v.unseal.mode "auto" }}
+        - {name: unseal, secret: {secretName: {{ default (include "bao.keys" .) $v.unseal.auto.existingSecret }}, items: [{key: unseal-key, path: unseal-key}]}}
+        {{- end }}
+        {{- if or (include "bao.setup" .) $v.backup.enabled }}
+        - name: keys
+          secret:
+            secretName: {{ include "bao.keys" . }}
+            items:
+              - {key: backup-secret-id, path: backup-secret-id}
+              {{- if include "bao.setup" . }}
+              - {key: admin-password, path: admin-password}
+              {{- end }}
+              {{- if $v.demo.enabled }}
+              - {key: demo-password, path: demo-password}
+              {{- end }}
+        {{- end }}
+        {{- with $v.trustedCA.existingConfigMap }}
+        - {name: company-ca, configMap: {name: {{ . }}}}
+        {{- end }}
+        {{- if $v.kubernetesAuth.enabled }}
+        {{- include "bao.token" . | nindent 8 }}
+        {{- end }}
+      {{- with $v.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $v.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $v.affinity }}
+      affinity: {{- toYaml . | nindent 8 }}
+      {{- end }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        labels: {{- $sel | nindent 10 }}
+      spec:
+        accessModes: [{{ $v.persistence.data.accessMode }}]
+        {{- with $v.persistence.data.storageClass }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources: {requests: {storage: {{ $v.persistence.data.size }}}}
+{{- if gt $n 1 }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $name }}
+  labels: {{- $lab | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {{- $sel | nindent 6 }}
+{{- end }}
+{{- if $v.kubernetesAuth.enabled }}
+---
+# OpenBao may ask the cluster whether the token of a pod is real. It may do nothing else.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ printf "%s-%s-token-review" .Release.Namespace $name | trunc 63 | trimSuffix "-" }}
+  labels: {{- $lab | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: "system:auth-delegator"}
+subjects: [{kind: ServiceAccount, name: {{ include "common.names.serviceAccount" . }}, namespace: {{ .Release.Namespace }}}]
+{{- end }}
+{{- define "bao.token" }}
+- name: token
+  projected:
+    sources:
+      - serviceAccountToken: {path: token, expirationSeconds: 3600}
+      - configMap: {name: kube-root-ca.crt, items: [{key: ca.crt, path: ca.crt}]}
+      - downwardAPI: {items: [{path: namespace, fieldRef: {fieldPath: metadata.namespace}}]}
+{{- end }}

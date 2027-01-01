@@ -138,6 +138,12 @@
 | `uploadMaxSize` | The largest file somebody may send |
 | `monitoring.exporter.databaseImage`, `monitoring.rules.backupMaxAgeHours` | The metrics program for the included database; an alert when the last backup is older |
 | `ca.name`, `ca.keyType`, `ca.validity.*`, `ca.root.existingSecret`, `ca.existingSecret` | A certificate authority: its name, keys and years; signed by a root of your own, or with keys that exist already (step-ca) |
+| `unseal.mode`, `unseal.auto.existingSecret`, `unseal.external.*` | Who unlocks a safe after a start: people, a key in the cluster, or a key service (openbao) |
+| `setup.adminUser` | Name of the first administrator, for programs that the chart sets up at the first start only |
+| `kubernetesAuth.enabled` | Pods sign in with their service account; makes a ClusterRoleBinding |
+| `audit.enabled` | Every request goes to the log |
+| `ha.readFromFollowers` | Servers that do not lead answer reads, too |
+| `backup.restoreForce` | Also restore a backup that belongs to another installation's keys |
 | `certificates.defaultDuration/maxDuration/allowedNames/allowWildcards` | What the authority gives out: for how long and for which names |
 | `provisioners.acme.*`, `provisioners.admin.*`, `provisioners.extra` | The ways to get a certificate: ACME with its challenges, a password, others in the program's own words |
 | `database.mode: embedded` | The app's own small database on its volume |

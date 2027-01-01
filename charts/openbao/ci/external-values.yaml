@@ -1,0 +1,2 @@
+# The unseal key is in another OpenBao.
+unseal: {mode: external, external: {type: transit, config: {address: "https://other.example.com:8200", key_name: unseal, mount_path: transit/}, existingSecret: transit-token}}
